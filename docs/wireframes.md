@@ -148,7 +148,8 @@ The organiser's working screen on event day.
 | `GET /events/{eventId}/registrations?name=…` | List and search (US-04) |
 | `POST /events/{eventId}/registrations` | Add an attendee, with optional source (US-04, US-12) |
 | `PATCH /events/{eventId}/registrations/{registrationId}` | Edit an attendee |
-| _check-in and undo_ | Endpoint style still open in the decision log (US-05) |
+| `POST /events/{eventId}/registrations/{registrationId}/check-in` | Check in (US-05) |
+| `DELETE /events/{eventId}/registrations/{registrationId}/check-in` | Undo a check-in (US-05) |
 | `POST /events/{eventId}/complete` | Complete and enter revenue (US-14) |
 
 ## 4. Results
@@ -259,7 +260,6 @@ Learn across events. The comparison is not stored; it is rebuilt on request.
 
 ## Open points
 
-- **Check-in endpoint:** `PATCH` on the registration, or `POST`/`DELETE …/check-in`.
 - **Access key (PR #87):** if it merges, an access-key prompt comes before the
   landing page on the deployed app. How it fits with guest login (US-01) is
   still to be decided.
