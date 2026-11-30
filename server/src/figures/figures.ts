@@ -26,14 +26,11 @@ export type FiguresInput = {
 	feedback: FiguresFeedback[];
 };
 
-// TODO(#74, hand-written per decision log row 7): implement the three functions
-// below until `pnpm --filter @event-planner/server test` passes.
-
 /** One row per source, in the order of SOURCES; a null `source` counts as "unknown". */
 export function computeTurnoutBySource(
 	registrations: FiguresRegistration[],
 ): SourceTurnout[] {
-	return ["email", "social", "referral", "other", "unknown"].map((source) => {
+	return SOURCES.map((source) => {
 		const sourceRegistrations = registrations.filter(
 			(reg) => (reg.source ?? "unknown") === source,
 		);
@@ -41,7 +38,7 @@ export function computeTurnoutBySource(
 			(reg) => reg.checked_in_at !== null,
 		).length;
 		return {
-			source: source as (typeof SOURCES)[number],
+			source: source,
 			registrations: sourceRegistrations.length,
 			checkedIn: checkedInCount,
 		};
@@ -65,15 +62,13 @@ export function computeFeedbackSummary(
 	).length;
 	const avgOverallRating =
 		feedback.reduce((sum, f) => sum + f.overall_rating, 0) / responseCount;
-	const isAttendAgainNull = feedback.every(
-		(f) => f.would_attend_again === null,
-	);
-	const wouldAttendAgainRate = isAttendAgainNull
-		? null
-		: feedback.reduce(
-				(sum, f) => sum + (f.would_attend_again === true ? 1 : 0),
-				0,
-			) / answeredCount;
+	const wouldAttendAgainRate =
+		answeredCount === 0
+			? null
+			: feedback.reduce(
+					(sum, f) => sum + (f.would_attend_again === true ? 1 : 0),
+					0,
+				) / answeredCount;
 	return {
 		responseCount,
 		avgOverallRating,
