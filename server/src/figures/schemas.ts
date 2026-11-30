@@ -1,13 +1,12 @@
+import { Constants } from "@event-planner/db-types";
 import { z } from "zod";
 
 // Contract from docs/data-model.md, "Derived shapes". Never stored: computed in
 // code, sent to the AI and to `web`.
 
+// Registration sources come from the database enum; "unknown" stands for a null source.
 export const SOURCES = [
-	"email",
-	"social",
-	"referral",
-	"other",
+	...Constants.public.Enums.registration_source,
 	"unknown",
 ] as const;
 
