@@ -26,6 +26,8 @@ topic, majority vote).
 | 16 | 2026-11-25 | Analyses | Many per event · one per event | At most one analysis per event; regenerating replaces it | Matches the data model |
 | 17 | 2026-11-25 | Promotional source values | `social_media` · `social` | `email`, `social`, `referral`, `other`; an empty answer counts as `unknown` | One set of values in the API, the database and the charts |
 | 18 | 2026-11-25 | API conventions | Nested or flat routes; error format | Routes nested under their event everywhere. Zod schemas in `server/` are the contract. Errors return `{ error: { code, message } }`; 429 when the AI usage cap is hit. Endpoints: see below. Owner of the OpenAPI document: Nick | One rule for every resource; one source of truth for shapes |
+| 19 | 2026-11-30 | Weekly sprint meeting | — | Every Wednesday at 11:00 UTC | A fixed weekly slot so nobody misses a meeting |
+| 20 | 2026-11-30 | Check-in endpoint (Discord poll) | `PATCH` on the registration · `POST`/`DELETE …/check-in` | `POST …/registrations/{registrationId}/check-in` checks in; `DELETE` on the same path undoes it | One explicit action per button; see the endpoint list below (US-05) |
 
 ## API endpoints (agreed 2026-11-25)
 
@@ -57,7 +59,8 @@ schemas in `server/`; Nick turns this list into an OpenAPI document.
 | POST | `/events/{eventId}/registrations` | Add an attendee, with an optional `source` | US-04, US-12 |
 | GET | `/events/{eventId}/registrations/{registrationId}` | View one attendee | US-04 |
 | PATCH | `/events/{eventId}/registrations/{registrationId}` | Edit attendee details | US-04 |
-| _open_ | _check-in and undo_ | Check-in is two fields on the registration, not a new table. Endpoint style still open: `PATCH` on the registration, or `POST`/`DELETE …/check-in` | US-05 |
+| POST | `/events/{eventId}/registrations/{registrationId}/check-in` | Check in an attendee (row 20). Check-in is a field on the registration, not a new table | US-05 |
+| DELETE | `/events/{eventId}/registrations/{registrationId}/check-in` | Undo a check-in | US-05 |
 
 ### Figures and analysis
 
