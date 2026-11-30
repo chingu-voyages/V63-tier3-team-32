@@ -28,6 +28,7 @@ topic, majority vote).
 | 18 | 2026-11-25 | API conventions | Nested or flat routes; error format | Routes nested under their event everywhere. Zod schemas in `server/` are the contract. Errors return `{ error: { code, message } }`; 429 when the AI usage cap is hit. Endpoints: see below. Owner of the OpenAPI document: Nick | One rule for every resource; one source of truth for shapes |
 | 19 | 2026-11-30 | Weekly sprint meeting | — | Every Wednesday at 11:00 UTC | A fixed weekly slot so nobody misses a meeting |
 | 20 | 2026-11-30 | Check-in endpoint (Discord poll) | `PATCH` on the registration · `POST`/`DELETE …/check-in` | `POST …/registrations/{registrationId}/check-in` checks in; `DELETE` on the same path undoes it | One explicit action per button; see the endpoint list below (US-05) |
+| 21 | 2026-11-30 | OpenAPI document (supersedes the OpenAPI part of row 18) | Write an OpenAPI document · rely on Hono's typed client and Zod schemas | No OpenAPI document; the Zod schemas in `server/` and Hono's typed client are the contract (#73 closed) | Types are already shared between `server` and `web`; a second document would drift |
 
 ## API endpoints (agreed 2026-11-25)
 
