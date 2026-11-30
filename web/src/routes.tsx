@@ -1,0 +1,21 @@
+import type { RouteObject } from "react-router";
+import { Layout } from "./layout/Layout";
+import { EventPage } from "./pages/EventPage";
+import { EventsPage } from "./pages/EventsPage";
+import { Landing } from "./pages/Landing";
+import { NotFound } from "./pages/NotFound";
+import { ResultsPage } from "./pages/ResultsPage";
+
+// Screen map from docs/wireframes.md. Every page renders inside <Layout />.
+export const routes: RouteObject[] = [
+	{
+		element: <Layout />,
+		children: [
+			{ index: true, element: <Landing /> },
+			{ path: "events", element: <EventsPage /> },
+			{ path: "events/:eventId", element: <EventPage /> },
+			{ path: "results", element: <ResultsPage /> },
+			{ path: "*", element: <NotFound /> },
+		],
+	},
+];
