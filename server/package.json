@@ -11,16 +11,17 @@
 	},
 	"dependencies": {
 		"@event-planner/db-types": "workspace:*",
-		"@hono/node-server": "^2.1.8",
-		"@supabase/supabase-js": "^2.x",
+		"@hono/node-server": "^2.1.11",
+		"@openrouter/sdk": "1.5.148",
+		"@supabase/supabase-js": "^2.120.0",
 		"hono": "^4.13.18",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.11",
 		"tsx": "^4.23.15",
 		"typescript": "^7.0.2",
-		"vitest": "^5.1.0",
-		"wrangler": "^4.165.0"
+		"vitest": "^5.1.2",
+		"wrangler": "^4.169.1"
 	}
 }
