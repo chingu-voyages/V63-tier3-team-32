@@ -29,6 +29,9 @@ topic, majority vote).
 | 19 | 2026-11-30 | Weekly sprint meeting | — | Every Wednesday at 11:00 UTC | A fixed weekly slot so nobody misses a meeting |
 | 20 | 2026-11-30 | Check-in endpoint (Discord poll) | `PATCH` on the registration · `POST`/`DELETE …/check-in` | `POST …/registrations/{registrationId}/check-in` checks in; `DELETE` on the same path undoes it | One explicit action per button; see the endpoint list below (US-05) |
 | 21 | 2026-11-30 | OpenAPI document (supersedes the OpenAPI part of row 18) | Write an OpenAPI document · rely on Hono's typed client and Zod schemas | No OpenAPI document; the Zod schemas in `server/` and Hono's typed client are the contract (#73 closed) | Types are already shared between `server` and `web`; a second document would drift |
+| 22 | 2026-12-02 | Access key (PR #87) and guest login (US-01) | Guests enter the key, then sign in anonymously · Merge #87, remove the key when guest login lands · Don't merge until guest login | The access key only protects requests sent directly to the back end. The front end has no access key screen | Guests reach the app without a shared secret, and the API stays closed to outside callers |
+| 23 | 2026-12-02 | Full-stack stories | Split into back-end and front-end tasks · one owner per story | One owner per story, back end and front end together. Developers pick their next Ready story themselves (row 6) | Sprint 4 meeting |
+| 24 | 2026-12-02 | Front-end routing and styling | React Router + plain CSS with variables · React Router + Tailwind CSS | React Router and Tailwind CSS | Sprint 4 meeting. Replaces the plain CSS announced in #70 |
 
 ## API endpoints (agreed 2026-11-25)
 
