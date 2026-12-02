@@ -33,6 +33,7 @@ topic, majority vote).
 | 23 | 2026-12-02 | Full-stack stories | Split into back-end and front-end tasks · one owner per story | One owner per story, back end and front end together. Developers pick their next Ready story themselves (row 6) | Sprint 4 meeting |
 | 24 | 2026-12-02 | Front-end routing and styling | React Router + plain CSS with variables · React Router + Tailwind CSS | React Router and Tailwind CSS | Sprint 4 meeting. Replaces the plain CSS announced in #70 |
 | 25 | 2026-12-02 | Secrets | — | The team's secrets are stored in Infisical. You need an Infisical account to access them | One shared place for the team's secrets |
+| 26 | 2026-12-02 | LLM provider (poll 12) | OpenRouter · Google Gemini API free tier · let the #75 owner decide | OpenRouter with free models, called directly and validated with Zod (row 8). Owner: Rishabh (#75, PR #96) | Free models and an easy switch between models; no paid service |
 
 ## API endpoints (agreed 2026-11-25)
 
