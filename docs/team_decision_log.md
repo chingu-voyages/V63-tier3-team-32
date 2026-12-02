@@ -32,6 +32,7 @@ topic, majority vote).
 | 22 | 2026-12-02 | Access key (PR #87) and guest login (US-01) | Guests enter the key, then sign in anonymously · Merge #87, remove the key when guest login lands · Don't merge until guest login | The access key only protects requests sent directly to the back end. The front end has no access key screen | Guests reach the app without a shared secret, and the API stays closed to outside callers |
 | 23 | 2026-12-02 | Full-stack stories | Split into back-end and front-end tasks · one owner per story | One owner per story, back end and front end together. Developers pick their next Ready story themselves (row 6) | Sprint 4 meeting |
 | 24 | 2026-12-02 | Front-end routing and styling | React Router + plain CSS with variables · React Router + Tailwind CSS | React Router and Tailwind CSS | Sprint 4 meeting. Replaces the plain CSS announced in #70 |
+| 25 | 2026-12-02 | Secrets | — | The team's secrets are stored in Infisical. You need an Infisical account to access them | One shared place for the team's secrets |
 
 ## API endpoints (agreed 2026-11-25)
 
