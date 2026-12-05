@@ -1,0 +1,424 @@
+import { createClient } from "@supabase/supabase-js";
+import { beforeAll, describe, expect, it } from "vitest";
+import app from "../app.js";
+
+async function signInGuest() {
+	const client = createClient(
+		process.env.SUPABASE_URL as string,
+		process.env.SUPABASE_PUBLISHABLE_KEY as string,
+		{ auth: { persistSession: false, autoRefreshToken: false } },
+	);
+	const { data, error } = await client.auth.signInAnonymously();
+	if (error || !data.session) throw new Error(`Sign-in failed: ${error}`);
+	return data.session.access_token;
+}
+
+const minimal = {
+	name: "Spring Meetup",
+	startsAt: "2026-12-10T18:30:00+00:00",
+	location: "Community Hall",
+	targetAttendance: 80,
+	timezone: "Europe/London",
+};
+
+const full = {
+	...minimal,
+	endsAt: "2026-12-10T20:30:00+00:00",
+	description: "An evening of talks",
+	category: "tech",
+	format: "hybrid",
+	ticketPrice: 12.5,
+	registrationLink: "https://example.com/register",
+};
+
+function auth(token: string) {
+	return { Authorization: `Bearer ${token}` };
+}
+
+function create(token: string, body: unknown) {
+	return app.request("/api/events", {
+		method: "POST",
+		headers: { ...auth(token), "Content-Type": "application/json" },
+		body: typeof body === "string" ? body : JSON.stringify(body),
+	});
+}
+
+async function createId(token: string, body: unknown) {
+	const res = await create(token, body);
+	expect(res.status).toBe(201);
+	return ((await res.json()) as { id: string }).id;
+}
+
+function patch(token: string, id: string, body: unknown) {
+	return app.request(`/api/events/${id}`, {
+		method: "PATCH",
+		headers: { ...auth(token), "Content-Type": "application/json" },
+		body: typeof body === "string" ? body : JSON.stringify(body),
+	});
+}
+
+// Organizers cannot write analyses, so tests use the secret key for them.
+function admin() {
+	return createClient(
+		process.env.SUPABASE_URL as string,
+		process.env.SUPABASE_SECRET_KEY as string,
+		{ auth: { persistSession: false, autoRefreshToken: false } },
+	);
+}
+
+function get(token: string, path = "") {
+	return app.request(`/api/events${path}`, { headers: auth(token) });
+}
+
+let organizer: string;
+let other: string;
+
+beforeAll(async () => {
+	[organizer, other] = await Promise.all([signInGuest(), signInGuest()]);
+});
+
+describe("authentication", () => {
+	const id = "00000000-0000-0000-0000-000000000000";
+
+	it.each([
+		["GET", "/api/events"],
+		["GET", `/api/events/${id}`],
+		["POST", "/api/events"],
+	])("%s %s needs a token", async (method, path) => {
+		const res = await app.request(path, { method });
+		expect(res.status).toBe(401);
+		expect(await res.json()).toMatchObject({
+			error: { code: "unauthorized" },
+		});
+	});
+
+	it("rejects an invalid token", async () => {
+		const res = await get("not-a-token");
+		expect(res.status).toBe(401);
+	});
+});
+
+describe("POST /api/events", () => {
+	it("creates a draft with defaults", async () => {
+		const res = await create(organizer, minimal);
+		expect(res.status).toBe(201);
+		const body = await res.json();
+		expect(body).toMatchObject({
+			...minimal,
+			status: "draft",
+			category: "others",
+			format: "in_person",
+			ticketPrice: 0,
+			endsAt: null,
+			description: null,
+			registrationLink: null,
+			revenue: null,
+		});
+		expect(body).not.toHaveProperty("organizer_id");
+		expect(body).not.toHaveProperty("organizerId");
+	});
+
+	it("keeps every optional field", async () => {
+		const res = await create(organizer, full);
+		expect(res.status).toBe(201);
+		expect(await res.json()).toMatchObject(full);
+	});
+
+	it("accepts a start in the past and trims text", async () => {
+		const res = await create(organizer, {
+			...minimal,
+			name: "  Old Meetup  ",
+			startsAt: "2020-01-01T10:00:00+00:00",
+		});
+		expect(res.status).toBe(201);
+		expect(await res.json()).toMatchObject({ name: "Old Meetup" });
+	});
+
+	it("reports every missing required field", async () => {
+		const res = await create(organizer, {});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: { fields: object } };
+		expect(body).toMatchObject({ error: { code: "validation_error" } });
+		expect(Object.keys(body.error.fields).sort()).toEqual(
+			Object.keys(minimal).sort(),
+		);
+	});
+
+	it.each([
+		["name", "   "],
+		["name", "x".repeat(201)],
+		["location", ""],
+		["location", "x".repeat(201)],
+		["description", "x".repeat(2001)],
+		["targetAttendance", -1],
+		["targetAttendance", 1.5],
+		["targetAttendance", "80"],
+		["targetAttendance", 3_000_000_000],
+		["ticketPrice", -1],
+		["ticketPrice", 1.005],
+		["ticketPrice", 10_000_000_000],
+		["registrationLink", "ftp://example.com"],
+		["registrationLink", "not a url"],
+		["startsAt", "2026-12-10"],
+		["startsAt", "2026-12-10T18:30:00"],
+		["endsAt", "2026-12-10T18:30:00+00:00"],
+		["timezone", "Mars/Olympus"],
+		["timezone", "+05:00"],
+		["category", "party"],
+		["format", "radio"],
+		["status", "upcoming"],
+		["revenue", 100],
+		["organizer_id", "00000000-0000-0000-0000-000000000000"],
+	])("rejects %s = %j", async (field, value) => {
+		const res = await create(organizer, { ...minimal, [field]: value });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: { [field]: expect.any(String) },
+			},
+		});
+	});
+
+	it("rejects malformed JSON", async () => {
+		const res = await create(organizer, "{");
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: { code: "validation_error" },
+		});
+	});
+});
+
+describe("reading events", () => {
+	let owner: string;
+	let later: string;
+	let sooner: string;
+
+	beforeAll(async () => {
+		owner = await signInGuest();
+		later = await createId(owner, {
+			...minimal,
+			startsAt: "2027-02-01T10:00:00+00:00",
+		});
+		sooner = await createId(owner, {
+			...minimal,
+			startsAt: "2027-01-01T10:00:00+00:00",
+		});
+	});
+
+	async function listIds(token: string, query = "") {
+		const res = await get(token, query);
+		expect(res.status).toBe(200);
+		return ((await res.json()) as { id: string }[]).map((e) => e.id);
+	}
+
+	it("lists own events soonest first", async () => {
+		expect(await listIds(owner)).toEqual([sooner, later]);
+	});
+
+	it("filters by status", async () => {
+		expect(await listIds(owner, "?status=draft")).toEqual([sooner, later]);
+		expect(await listIds(owner, "?status=completed")).toEqual([]);
+	});
+
+	it("rejects an unknown status", async () => {
+		const res = await get(owner, "?status=cancelled");
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: { code: "validation_error" },
+		});
+	});
+
+	it("returns one event", async () => {
+		const res = await get(owner, `/${sooner}`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ id: sooner, status: "draft" });
+	});
+
+	it("hides one Organizer's events from another", async () => {
+		expect(await listIds(other)).not.toContain(sooner);
+		const res = await get(other, `/${sooner}`);
+		expect(res.status).toBe(404);
+	});
+
+	it.each(["00000000-0000-0000-0000-000000000000", "nope"])(
+		"404s for event %s",
+		async (id) => {
+			const res = await get(owner, `/${id}`);
+			expect(res.status).toBe(404);
+			expect(await res.json()).toMatchObject({ error: { code: "not_found" } });
+		},
+	);
+});
+
+describe("PATCH /api/events/:id", () => {
+	async function expectFieldError(res: Response, field: string) {
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: { [field]: expect.any(String) },
+			},
+		});
+	}
+
+	async function completeWithAnalysis(id: string) {
+		const db = admin();
+		const completed = await db
+			.from("events")
+			.update({ status: "completed" })
+			.eq("id", id);
+		expect(completed.error).toBeNull();
+		const inserted = await db.from("analyses").insert({
+			event_id: id,
+			narrative: "Went well",
+			figures: {},
+			generated_at: new Date().toISOString(),
+		});
+		expect(inserted.error).toBeNull();
+	}
+
+	async function isStale(id: string) {
+		const { data } = await admin()
+			.from("analyses")
+			.select("stale")
+			.eq("event_id", id)
+			.single();
+		return data?.stale;
+	}
+
+	it("changes only the fields sent", async () => {
+		const id = await createId(organizer, full);
+		const res = await patch(organizer, id, { name: "  Renamed  " });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ ...full, name: "Renamed" });
+	});
+
+	it("updates every field", async () => {
+		const id = await createId(organizer, minimal);
+		const changes = { ...full, name: "New", targetAttendance: 5 };
+		const res = await patch(organizer, id, changes);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject(changes);
+	});
+
+	it("clears optional fields with null", async () => {
+		const id = await createId(organizer, full);
+		const cleared = {
+			description: null,
+			endsAt: null,
+			registrationLink: null,
+		};
+		const res = await patch(organizer, id, cleared);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject(cleared);
+	});
+
+	it.each([
+		["name", null],
+		["name", " "],
+		["startsAt", null],
+		["targetAttendance", -1],
+		["timezone", "Mars/Olympus"],
+		["category", null],
+		["status", "completed"],
+		["status", "draft"],
+		["revenue", 10],
+		["organizer_id", "00000000-0000-0000-0000-000000000000"],
+	])("rejects %s = %j", async (field, value) => {
+		const id = await createId(organizer, full);
+		await expectFieldError(
+			await patch(organizer, id, { [field]: value }),
+			field,
+		);
+	});
+
+	it.each([{}, "{"])("rejects the body %j", async (body) => {
+		const id = await createId(organizer, minimal);
+		const res = await patch(organizer, id, body);
+		expect(res.status).toBe(400);
+	});
+
+	it.each([
+		{ endsAt: "2026-12-10T18:00:00+00:00" },
+		{ startsAt: "2026-12-10T21:00:00+00:00" },
+	])("keeps the end after the start for %j", async (changes) => {
+		const id = await createId(organizer, full);
+		await expectFieldError(await patch(organizer, id, changes), "endsAt");
+	});
+
+	it("publishes a draft that has an end", async () => {
+		const id = await createId(organizer, full);
+		const res = await patch(organizer, id, { status: "upcoming" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ status: "upcoming" });
+		const again = await patch(organizer, id, { status: "upcoming" });
+		expect(again.status).toBe(200);
+	});
+
+	it("publishes with the end sent in the same request", async () => {
+		const id = await createId(organizer, minimal);
+		const res = await patch(organizer, id, {
+			status: "upcoming",
+			endsAt: full.endsAt,
+		});
+		expect(res.status).toBe(200);
+	});
+
+	it("will not publish without an end", async () => {
+		const id = await createId(organizer, minimal);
+		await expectFieldError(
+			await patch(organizer, id, { status: "upcoming" }),
+			"endsAt",
+		);
+	});
+
+	it("will not clear the end of a published event", async () => {
+		const id = await createId(organizer, full);
+		await patch(organizer, id, { status: "upcoming" });
+		await expectFieldError(
+			await patch(organizer, id, { endsAt: null }),
+			"endsAt",
+		);
+	});
+
+	it("edits a completed event and marks its analysis stale", async () => {
+		const id = await createId(organizer, full);
+		await completeWithAnalysis(id);
+		expect(await isStale(id)).toBe(false);
+
+		const res = await patch(organizer, id, { name: "Corrected" });
+		expect(res.status).toBe(200);
+		expect(await isStale(id)).toBe(true);
+	});
+
+	it("will not reopen a completed event", async () => {
+		const id = await createId(organizer, full);
+		await completeWithAnalysis(id);
+		await expectFieldError(
+			await patch(organizer, id, { status: "upcoming" }),
+			"status",
+		);
+	});
+
+	it("needs a token", async () => {
+		const res = await app.request("/api/events/nope", { method: "PATCH" });
+		expect(res.status).toBe(401);
+	});
+
+	it("404s for another Organizer's event and leaves it unchanged", async () => {
+		const id = await createId(organizer, minimal);
+		const res = await patch(other, id, { name: "Hijacked" });
+		expect(res.status).toBe(404);
+		const mine = await get(organizer, `/${id}`);
+		expect(await mine.json()).toMatchObject({ name: minimal.name });
+	});
+
+	it.each(["00000000-0000-0000-0000-000000000000", "nope"])(
+		"404s for event %s",
+		async (id) => {
+			const res = await patch(organizer, id, { name: "x" });
+			expect(res.status).toBe(404);
+		},
+	);
+});

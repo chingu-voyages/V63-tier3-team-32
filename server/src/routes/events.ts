@@ -1,34 +1,113 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { toChanges, toEvent, toRow } from "../events/mapping.js";
+import { checkUpdate } from "../events/rules.js";
+import {
+	CreateEventSchema,
+	ListEventsQuerySchema,
+	UpdateEventSchema,
+} from "../events/schemas.js";
+import { apiError } from "../lib/errors.js";
+import { validate } from "../lib/validate.js";
+import { requireOrganizer } from "../middleware/auth.js";
 
-// Mock data. Replace with real data access when the database lands.
-const events = [
-	{
-		id: "evt_1",
-		name: "Spring Meetup",
-		date: "2026-12-25",
-		time: "00:00",
-		location: "Community Hall",
-		target: 80,
-		state: "upcoming",
-	},
-	{
-		id: "evt_2",
-		name: "Autumn Workshop",
-		date: "2026-10-12",
-		time: "10:00",
-		location: "Library Annex",
-		target: 40,
-		state: "completed",
-	},
-];
-
+// Auth is applied per route: a router-wide use() would also cover the nested
+// routes mounted under /api/events in app.ts.
 // Routes are chained (.get().get()) so Hono can infer their types for the web client.
 export const eventsRoute = new Hono()
-	// GET /api/events
-	.get("/", (c) => c.json(events))
+	// GET /api/events?status=
+	.get(
+		"/",
+		requireOrganizer,
+		validate("query", ListEventsQuerySchema),
+		async (c) => {
+			const { status } = c.req.valid("query");
+			let query = c.var.db.from("events").select("*").order("starts_at");
+			if (status) query = query.eq("status", status);
+
+			const { data, error } = await query;
+			if (error) throw new Error(`Listing events: ${error.message}`);
+			return c.json(data.map(toEvent), 200);
+		},
+	)
+	// POST /api/events
+	.post(
+		"/",
+		requireOrganizer,
+		validate("json", CreateEventSchema),
+		async (c) => {
+			const row = toRow(c.req.valid("json"), c.var.organizerId);
+			const { data, error } = await c.var.db
+				.from("events")
+				.insert(row)
+				.select()
+				.single();
+			if (error) throw new Error(`Creating event: ${error.message}`);
+			return c.json(toEvent(data), 201);
+		},
+	)
 	// GET /api/events/:id
-	.get("/:id", (c) => {
-		const event = events.find((e) => e.id === c.req.param("id"));
-		if (!event) return c.json({ error: "Event not found" }, 404);
-		return c.json(event);
-	});
+	.get("/:id", requireOrganizer, async (c) => {
+		const id = z.uuid().safeParse(c.req.param("id"));
+		if (!id.success) return apiError(c, 404, "not_found", "Event not found");
+
+		const { data, error } = await c.var.db
+			.from("events")
+			.select("*")
+			.eq("id", id.data)
+			.maybeSingle();
+		if (error) throw new Error(`Reading event: ${error.message}`);
+		// Row-level security also hides other Organizers' events.
+		if (!data) return apiError(c, 404, "not_found", "Event not found");
+		return c.json(toEvent(data), 200);
+	})
+	// PATCH /api/events/:id
+	.patch(
+		"/:id",
+		requireOrganizer,
+		validate("json", UpdateEventSchema),
+		async (c) => {
+			const id = z.uuid().safeParse(c.req.param("id"));
+			if (!id.success) return apiError(c, 404, "not_found", "Event not found");
+
+			const current = await c.var.db
+				.from("events")
+				.select("*")
+				.eq("id", id.data)
+				.maybeSingle();
+			if (current.error) {
+				throw new Error(`Reading event: ${current.error.message}`);
+			}
+			if (!current.data) {
+				return apiError(c, 404, "not_found", "Event not found");
+			}
+
+			const changes = c.req.valid("json");
+			const errors = checkUpdate(current.data, changes);
+			if (errors) {
+				return apiError(c, 400, "validation_error", "Invalid request", errors);
+			}
+
+			const { data, error } = await c.var.db
+				.from("events")
+				.update(toChanges(changes))
+				.eq("id", id.data)
+				.select()
+				.single();
+			if (error) throw new Error(`Updating event: ${error.message}`);
+			return c.json(toEvent(data), 200);
+		},
+	);
+
+// The validator throws on a body that is not JSON.
+eventsRoute.onError((err, c) => {
+	if (err instanceof HTTPException && err.status === 400) {
+		return apiError(c, 400, "validation_error", "Invalid request body");
+	}
+	console.error(err);
+	return c.json(
+		{ error: { code: "internal_error", message: "Something went wrong" } },
+		500,
+	);
+});
