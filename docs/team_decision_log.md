@@ -32,6 +32,7 @@ topic, majority vote).
 | 27 | 2026-12-05 | API validation errors (extends row 18) | — | Errors may carry `fields`: one message per invalid field | The form can show each error next to its input (#33) |
 | 28 | 2026-12-05 | Server access to events | Act as the Organizer (their token, RLS applies) · secret key with checks in code | The server verifies the Supabase access token and queries with the publishable key as that Organizer | The database enforces who sees what; guests need no special case (#33) |
 | 29 | 2026-12-05 | Route tests with a database | Local Supabase · mock the client | Events route tests run against a local Supabase, in CI too | Tests row-level security for real (#33) |
+| 30 | 2026-12-05 | Publishing and editing events (extends row 18) | — | `PATCH` with `status: upcoming` publishes a draft and needs start, end and location. Published events cannot clear their end. Completed events stay editable | Matches the database rule for leaving draft (#55) |
 
 ## API endpoints (agreed 2026-11-25)
 

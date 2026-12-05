@@ -1,8 +1,13 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { toEvent, toRow } from "../events/mapping.js";
-import { CreateEventSchema, ListEventsQuerySchema } from "../events/schemas.js";
+import { toChanges, toEvent, toRow } from "../events/mapping.js";
+import { checkUpdate } from "../events/rules.js";
+import {
+	CreateEventSchema,
+	ListEventsQuerySchema,
+	UpdateEventSchema,
+} from "../events/schemas.js";
 import { apiError } from "../lib/errors.js";
 import { validate } from "../lib/validate.js";
 import { requireOrganizer } from "../middleware/auth.js";
@@ -56,7 +61,44 @@ export const eventsRoute = new Hono()
 		// Row-level security also hides other Organizers' events.
 		if (!data) return apiError(c, 404, "not_found", "Event not found");
 		return c.json(toEvent(data), 200);
-	});
+	})
+	// PATCH /api/events/:id
+	.patch(
+		"/:id",
+		requireOrganizer,
+		validate("json", UpdateEventSchema),
+		async (c) => {
+			const id = z.uuid().safeParse(c.req.param("id"));
+			if (!id.success) return apiError(c, 404, "not_found", "Event not found");
+
+			const current = await c.var.db
+				.from("events")
+				.select("*")
+				.eq("id", id.data)
+				.maybeSingle();
+			if (current.error) {
+				throw new Error(`Reading event: ${current.error.message}`);
+			}
+			if (!current.data) {
+				return apiError(c, 404, "not_found", "Event not found");
+			}
+
+			const changes = c.req.valid("json");
+			const errors = checkUpdate(current.data, changes);
+			if (errors) {
+				return apiError(c, 400, "validation_error", "Invalid request", errors);
+			}
+
+			const { data, error } = await c.var.db
+				.from("events")
+				.update(toChanges(changes))
+				.eq("id", id.data)
+				.select()
+				.single();
+			if (error) throw new Error(`Updating event: ${error.message}`);
+			return c.json(toEvent(data), 200);
+		},
+	);
 
 // The validator throws on a body that is not JSON.
 eventsRoute.onError((err, c) => {
