@@ -48,6 +48,13 @@ jobs:
           node-version-file: package.json
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: latest
+      - run: supabase start
+      - name: Point the tests at the local stack
+        run: |
+          supabase status -o json | jq -r '"SUPABASE_URL=\(.API_URL)", "SUPABASE_PUBLISHABLE_KEY=\(.PUBLISHABLE_KEY)"' >> "$GITHUB_ENV"
       - run: pnpm test
       - run: pnpm build
 
