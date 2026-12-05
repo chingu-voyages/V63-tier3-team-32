@@ -1,5 +1,9 @@
-import type { Tables, TablesInsert } from "@event-planner/db-types";
-import type { CreateEvent } from "./schemas.js";
+import type {
+	Tables,
+	TablesInsert,
+	TablesUpdate,
+} from "@event-planner/db-types";
+import type { CreateEvent, UpdateEvent } from "./schemas.js";
 
 export function toRow(
 	event: CreateEvent,
@@ -18,6 +22,24 @@ export function toRow(
 		target_attendance: event.targetAttendance,
 		ticket_price: event.ticketPrice,
 		registration_link: event.registrationLink,
+	};
+}
+
+// Fields that were not sent stay undefined, which leaves their columns alone.
+export function toChanges(changes: UpdateEvent): TablesUpdate<"events"> {
+	return {
+		name: changes.name,
+		starts_at: changes.startsAt,
+		ends_at: changes.endsAt,
+		timezone: changes.timezone,
+		location: changes.location,
+		description: changes.description,
+		category: changes.category,
+		format: changes.format,
+		target_attendance: changes.targetAttendance,
+		ticket_price: changes.ticketPrice,
+		registration_link: changes.registrationLink,
+		status: changes.status,
 	};
 }
 
