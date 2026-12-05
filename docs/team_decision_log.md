@@ -29,6 +29,9 @@ topic, majority vote).
 | 19 | 2026-11-30 | Weekly sprint meeting | — | Every Wednesday at 11:00 UTC | A fixed weekly slot so nobody misses a meeting |
 | 20 | 2026-11-30 | Check-in endpoint (Discord poll) | `PATCH` on the registration · `POST`/`DELETE …/check-in` | `POST …/registrations/{registrationId}/check-in` checks in; `DELETE` on the same path undoes it | One explicit action per button; see the endpoint list below (US-05) |
 | 21 | 2026-11-30 | OpenAPI document (supersedes the OpenAPI part of row 18) | Write an OpenAPI document · rely on Hono's typed client and Zod schemas | No OpenAPI document; the Zod schemas in `server/` and Hono's typed client are the contract (#73 closed) | Types are already shared between `server` and `web`; a second document would drift |
+| 27 | 2026-12-05 | API validation errors (extends row 18) | — | Errors may carry `fields`: one message per invalid field | The form can show each error next to its input (#33) |
+| 28 | 2026-12-05 | Server access to events | Act as the Organizer (their token, RLS applies) · secret key with checks in code | The server verifies the Supabase access token and queries with the publishable key as that Organizer | The database enforces who sees what; guests need no special case (#33) |
+| 29 | 2026-12-05 | Route tests with a database | Local Supabase · mock the client | Events route tests run against a local Supabase, in CI too | Tests row-level security for real (#33) |
 
 ## API endpoints (agreed 2026-11-25)
 
