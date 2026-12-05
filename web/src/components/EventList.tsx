@@ -4,7 +4,7 @@ import { client } from "../api";
 
 // TEMPORARY: these types are inferred from the mocked server routes so the example works
 // without a database. Once Supabase is set up, replace them with the generated Supabase types.
-type EventItem = InferResponseType<typeof client.api.events.$get>[number];
+type EventItem = InferResponseType<typeof client.api.events.$get, 200>[number];
 type RegistrationItem = InferResponseType<
 	(typeof client.api.events)[":eventId"]["registrations"]["$get"]
 >[number];
@@ -16,10 +16,11 @@ export function EventList() {
 
 	// GET /api/events
 	useEffect(() => {
-		client.api.events
-			.$get()
-			.then((res) => res.json())
-			.then(setEvents);
+		async function loadEvents() {
+			const res = await client.api.events.$get({ query: {} });
+			if (res.ok) setEvents(await res.json());
+		}
+		loadEvents();
 	}, []);
 
 	// GET /api/events/:eventId/registrations. Path params go in `param`.
@@ -37,7 +38,7 @@ export function EventList() {
 			<ul>
 				{events.map((event) => (
 					<li key={event.id}>
-						{event.name} ({event.date}, {event.location}){" "}
+						{event.name} ({event.startsAt ?? "Date TBC"}, {event.location}){" "}
 						<button type="button" onClick={() => showRegistrations(event.id)}>
 							Registrations
 						</button>
