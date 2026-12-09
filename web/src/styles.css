@@ -1,201 +1,91 @@
 /*
- * Base styles for the app shell (#70). Plain CSS with custom properties.
+ * Base styles for the app (#70). Tailwind v4 (decision log row 24).
  *
- * Classes available to components:
- *   .container      centred column with side padding
- *   .site-header    top bar: app name on the left, navigation on the right
- *   .site-nav       list of navigation links; [aria-current="page"] = active link
- *   .site-main      page content area (grows so the footer stays at the bottom)
- *   .site-footer    bottom bar
- *   .button         primary call to action (works on <a> and <button>)
- *   .button-ghost   secondary action, combine with .button
- *   .cards          responsive grid of feature boxes
- *   .card           one box in .cards
+ * Style components with utility classes. The theme below adds the app's
+ * colours, so these utilities exist on top of Tailwind's defaults:
+ *   bg-bg  bg-surface  text-fg  text-muted  border-line
+ *   bg-primary  text-primary  text-primary-fg  border-primary
+ *   text-accent  border-accent  outline-accent
+ * Light and dark values switch with the system setting.
+ *
+ * Useful for the shell:
+ *   centred column:   mx-auto w-full max-w-6xl px-4
+ *   footer at bottom: #root is a flex column, give <main> "flex-1"
+ *   active nav link:  NavLink sets aria-current="page"; style it with
+ *                     aria-[current=page]:font-semibold etc.
  */
 
-:root {
-	color-scheme: light dark;
+@import "tailwindcss";
 
-	--bg: #f6f8fa;
-	--surface: #ffffff;
-	--fg: #14232d;
-	--muted: #53656f;
-	--line: #d3dce2;
-	--primary: #1d4e63;
-	--primary-fg: #ffffff;
-	--accent: #d9822b;
-	--focus: #d9822b;
+@theme {
+	--font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
-	--font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-	--radius: 8px;
-	--space-1: 0.25rem;
-	--space-2: 0.5rem;
-	--space-3: 1rem;
-	--space-4: 1.5rem;
-	--space-5: 2.5rem;
-	--max-width: 72rem;
+	--color-bg: #f6f8fa;
+	--color-surface: #ffffff;
+	--color-fg: #14232d;
+	--color-muted: #53656f;
+	--color-line: #d3dce2;
+	--color-primary: #1d4e63;
+	--color-primary-fg: #ffffff;
+	--color-accent: #d9822b;
 }
 
-@media (prefers-color-scheme: dark) {
+@layer base {
 	:root {
-		--bg: #0f171c;
-		--surface: #16222a;
-		--fg: #e3ebef;
-		--muted: #93a6b1;
-		--line: #2c3d48;
-		--primary: #7fb8cf;
-		--primary-fg: #0f171c;
-		--accent: #eba25a;
-		--focus: #eba25a;
+		color-scheme: light dark;
 	}
-}
 
-/* Reset */
-*,
-*::before,
-*::after {
-	box-sizing: border-box;
-}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--color-bg: #0f171c;
+			--color-surface: #16222a;
+			--color-fg: #e3ebef;
+			--color-muted: #93a6b1;
+			--color-line: #2c3d48;
+			--color-primary: #7fb8cf;
+			--color-primary-fg: #0f171c;
+			--color-accent: #eba25a;
+		}
+	}
 
-body {
-	margin: 0;
-	background: var(--bg);
-	color: var(--fg);
-	font: 1rem / 1.6 var(--font);
-}
+	body {
+		@apply bg-bg font-sans text-fg leading-relaxed;
+	}
 
-h1,
-h2,
-h3 {
-	line-height: 1.2;
-	margin: 0 0 var(--space-3);
-	text-wrap: balance;
-}
+	/* Default text styles. A class on the element overrides them. */
+	h1,
+	h2,
+	h3 {
+		@apply mb-4 font-bold text-balance leading-tight;
+	}
 
-p {
-	margin: 0 0 var(--space-3);
-}
+	h1 {
+		@apply text-3xl sm:text-4xl;
+	}
 
-a {
-	color: var(--primary);
-}
+	h2 {
+		@apply text-xl;
+	}
 
-img {
-	max-width: 100%;
-}
+	h3 {
+		@apply text-lg;
+	}
 
-/* Keyboard focus: always visible (US-15 "keyboard accessible") */
-:focus-visible {
-	outline: 3px solid var(--focus);
-	outline-offset: 2px;
-}
+	p {
+		@apply mb-4;
+	}
 
-/* Page frame: header, main, footer; footer stays at the bottom */
-#root {
-	min-height: 100vh;
-	display: flex;
-	flex-direction: column;
-}
+	a {
+		@apply text-primary underline underline-offset-2;
+	}
 
-.container {
-	width: 100%;
-	max-width: var(--max-width);
-	margin-inline: auto;
-	padding-inline: var(--space-3);
-}
+	/* Keyboard focus always visible (US-15 "keyboard accessible") */
+	:focus-visible {
+		@apply outline-3 outline-offset-2 outline-accent;
+	}
 
-.site-header {
-	background: var(--surface);
-	border-bottom: 1px solid var(--line);
-}
-
-.site-header > .container {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-2);
-	padding-block: var(--space-3);
-}
-
-.site-header .app-name {
-	font-weight: 700;
-	font-size: 1.15rem;
-	color: var(--fg);
-	text-decoration: none;
-}
-
-.site-nav ul {
-	display: flex;
-	gap: var(--space-2);
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-
-.site-nav a {
-	display: inline-block;
-	padding: var(--space-1) var(--space-2);
-	border-radius: var(--radius);
-	color: var(--muted);
-	text-decoration: none;
-}
-
-.site-nav a:hover {
-	color: var(--fg);
-}
-
-.site-nav a[aria-current="page"] {
-	color: var(--fg);
-	font-weight: 600;
-	box-shadow: inset 0 -2px 0 var(--accent);
-}
-
-.site-main {
-	flex: 1;
-	padding-block: var(--space-5);
-}
-
-.site-footer {
-	border-top: 1px solid var(--line);
-	color: var(--muted);
-	font-size: 0.875rem;
-}
-
-.site-footer > .container {
-	padding-block: var(--space-3);
-}
-
-/* Buttons */
-.button {
-	display: inline-block;
-	padding: var(--space-2) var(--space-4);
-	border: 1px solid var(--primary);
-	border-radius: var(--radius);
-	background: var(--primary);
-	color: var(--primary-fg);
-	font: inherit;
-	font-weight: 600;
-	text-decoration: none;
-	cursor: pointer;
-}
-
-.button-ghost {
-	background: transparent;
-	color: var(--primary);
-}
-
-/* Feature boxes: 1 column on phones, up to 3 on wider screens */
-.cards {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
-	gap: var(--space-3);
-	margin-block: var(--space-4);
-}
-
-.card {
-	background: var(--surface);
-	border: 1px solid var(--line);
-	border-radius: var(--radius);
-	padding: var(--space-3);
+	/* Page frame: header, main, footer; footer stays at the bottom */
+	#root {
+		@apply flex min-h-screen flex-col;
+	}
 }

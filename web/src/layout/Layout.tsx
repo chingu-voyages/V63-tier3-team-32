@@ -1,4 +1,15 @@
-// TODO(#70, hand-written): see web/src/shell.test.tsx for what it must do.
+import { Outlet } from "react-router";
+import { Footer } from "./Footer";
+import { Header } from "./Header";
+
 export function Layout() {
-	return null;
+	return (
+		<>
+			<Header />
+			<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-10">
+				<Outlet />
+			</main>
+			<Footer />
+		</>
+	);
 }
