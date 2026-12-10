@@ -1,0 +1,91 @@
+/*
+ * Base styles for the app (#70). Tailwind v4 (decision log row 24).
+ *
+ * Style components with utility classes. The theme below adds the app's
+ * colours, so these utilities exist on top of Tailwind's defaults:
+ *   bg-bg  bg-surface  text-fg  text-muted  border-line
+ *   bg-primary  text-primary  text-primary-fg  border-primary
+ *   text-accent  border-accent  outline-accent
+ * Light and dark values switch with the system setting.
+ *
+ * Useful for the shell:
+ *   centred column:   mx-auto w-full max-w-6xl px-4
+ *   footer at bottom: #root is a flex column, give <main> "flex-1"
+ *   active nav link:  NavLink sets aria-current="page"; style it with
+ *                     aria-[current=page]:font-semibold etc.
+ */
+
+@import "tailwindcss";
+
+@theme {
+	--font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+	--color-bg: #f6f8fa;
+	--color-surface: #ffffff;
+	--color-fg: #14232d;
+	--color-muted: #53656f;
+	--color-line: #d3dce2;
+	--color-primary: #1d4e63;
+	--color-primary-fg: #ffffff;
+	--color-accent: #d9822b;
+}
+
+@layer base {
+	:root {
+		color-scheme: light dark;
+	}
+
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--color-bg: #0f171c;
+			--color-surface: #16222a;
+			--color-fg: #e3ebef;
+			--color-muted: #93a6b1;
+			--color-line: #2c3d48;
+			--color-primary: #7fb8cf;
+			--color-primary-fg: #0f171c;
+			--color-accent: #eba25a;
+		}
+	}
+
+	body {
+		@apply bg-bg font-sans text-fg leading-relaxed;
+	}
+
+	/* Default text styles. A class on the element overrides them. */
+	h1,
+	h2,
+	h3 {
+		@apply mb-4 font-bold text-balance leading-tight;
+	}
+
+	h1 {
+		@apply text-3xl sm:text-4xl;
+	}
+
+	h2 {
+		@apply text-xl;
+	}
+
+	h3 {
+		@apply text-lg;
+	}
+
+	p {
+		@apply mb-4;
+	}
+
+	a {
+		@apply text-primary underline underline-offset-2;
+	}
+
+	/* Keyboard focus always visible (US-15 "keyboard accessible") */
+	:focus-visible {
+		@apply outline-3 outline-offset-2 outline-accent;
+	}
+
+	/* Page frame: header, main, footer; footer stays at the bottom */
+	#root {
+		@apply flex min-h-screen flex-col;
+	}
+}
