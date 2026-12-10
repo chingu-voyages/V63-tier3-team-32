@@ -22,12 +22,17 @@
 					"options": {
 						"paths": {
 							"@anthropic-ai/sdk": "Only server/src/ai may import the AI SDK.",
+							"@openrouter/sdk": "Only server/src/ai may import the AI SDK.",
 							"openai": "Only server/src/ai may import the AI SDK.",
 							"ai": "Only server/src/ai may import the AI SDK."
 						},
 						"patterns": [
 							{
 								"group": ["@ai-sdk/*"],
+								"message": "Only server/src/ai may import the AI SDK."
+							},
+							{
+								"group": ["@openrouter/sdk/**"],
 								"message": "Only server/src/ai may import the AI SDK."
 							}
 						]
@@ -54,12 +59,17 @@
 							"options": {
 								"paths": {
 									"@anthropic-ai/sdk": "Only server/src/ai may import the AI SDK.",
+									"@openrouter/sdk": "Only server/src/ai may import the AI SDK.",
 									"openai": "Only server/src/ai may import the AI SDK.",
 									"ai": "Only server/src/ai may import the AI SDK."
 								},
 								"patterns": [
 									{
 										"group": ["@ai-sdk/*"],
+										"message": "Only server/src/ai may import the AI SDK."
+									},
+									{
+										"group": ["@openrouter/sdk/**"],
 										"message": "Only server/src/ai may import the AI SDK."
 									},
 									{
