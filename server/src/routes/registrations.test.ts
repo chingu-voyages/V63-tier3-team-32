@@ -1,0 +1,334 @@
+import { createClient } from "@supabase/supabase-js";
+import { beforeAll, describe, expect, it } from "vitest";
+import app from "../app.js";
+
+type Attendee = {
+	registrationId: string;
+	name: string;
+	email: string | null;
+	source: string | null;
+	segment: string | null;
+	checkedInAt: string | null;
+};
+
+const event = {
+	name: "Spring Meetup",
+	startsAt: "2026-12-10T18:30:00+00:00",
+	location: "Community Hall",
+	targetAttendance: 80,
+	timezone: "Europe/London",
+};
+
+async function signInGuest() {
+	const client = createClient(
+		process.env.SUPABASE_URL as string,
+		process.env.SUPABASE_PUBLISHABLE_KEY as string,
+		{ auth: { persistSession: false, autoRefreshToken: false } },
+	);
+	const { data, error } = await client.auth.signInAnonymously();
+	if (error || !data.session) throw new Error(`Sign-in failed: ${error}`);
+	return data.session.access_token;
+}
+
+function request(token: string, method: string, path: string, body?: unknown) {
+	return app.request(path, {
+		method,
+		headers: {
+			Authorization: `Bearer ${token}`,
+			"Content-Type": "application/json",
+		},
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+}
+
+async function createEvent(token: string) {
+	const res = await request(token, "POST", "/api/events", event);
+	expect(res.status).toBe(201);
+	return ((await res.json()) as { id: string }).id;
+}
+
+async function addAttendee(token: string, eventId: string, body: unknown) {
+	const res = await request(
+		token,
+		"POST",
+		`/api/events/${eventId}/registrations`,
+		body,
+	);
+	expect(res.status).toBe(201);
+	return (await res.json()) as Attendee;
+}
+
+let organizer: string;
+let other: string;
+let eventId: string;
+
+beforeAll(async () => {
+	[organizer, other] = await Promise.all([signInGuest(), signInGuest()]);
+	eventId = await createEvent(organizer);
+});
+
+const base = () => `/api/events/${eventId}/registrations`;
+
+describe("authentication", () => {
+	it.each([
+		["GET", "/api/events/x/registrations"],
+		["POST", "/api/events/x/registrations"],
+		["GET", "/api/events/x/registrations/K7Q2MX"],
+		["PATCH", "/api/events/x/registrations/K7Q2MX"],
+	])("%s %s needs a token", async (method, path) => {
+		const res = await app.request(path, { method });
+		expect(res.status).toBe(401);
+	});
+});
+
+describe("POST /registrations", () => {
+	it("adds an attendee with only a name", async () => {
+		const attendee = await addAttendee(organizer, eventId, {
+			name: "  Ada Lovelace ",
+		});
+		expect(attendee).toMatchObject({
+			name: "Ada Lovelace",
+			email: null,
+			source: null,
+			segment: null,
+			checkedInAt: null,
+		});
+		expect(attendee.registrationId).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
+	});
+
+	it("keeps the optional fields", async () => {
+		const attendee = await addAttendee(organizer, eventId, {
+			name: "Grace Hopper",
+			email: "grace@example.com",
+			source: "referral",
+			segment: "student",
+		});
+		expect(attendee).toMatchObject({
+			email: "grace@example.com",
+			source: "referral",
+			segment: "student",
+		});
+	});
+
+	it("gives each attendee a different code", async () => {
+		const [a, b] = await Promise.all([
+			addAttendee(organizer, eventId, { name: "Same Name" }),
+			addAttendee(organizer, eventId, { name: "Same Name" }),
+		]);
+		expect(a.registrationId).not.toBe(b.registrationId);
+	});
+
+	it("rejects a missing name, a bad source and unknown fields", async () => {
+		const res = await request(organizer, "POST", base(), {
+			source: "carrier-pigeon",
+			checkedIn: true,
+		});
+		expect(res.status).toBe(400);
+		const body = (await res.json()) as { error: { fields: object } };
+		expect(Object.keys(body.error.fields).sort()).toEqual([
+			"checkedIn",
+			"name",
+			"source",
+		]);
+	});
+
+	it("rejects a body that is not JSON", async () => {
+		const res = await app.request(base(), {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${organizer}`,
+				"Content-Type": "application/json",
+			},
+			body: "{nope",
+		});
+		expect(res.status).toBe(400);
+	});
+
+	it("does not find another organizer's event", async () => {
+		const res = await request(other, "POST", base(), { name: "Intruder" });
+		expect(res.status).toBe(404);
+	});
+
+	it("does not find an unknown event", async () => {
+		const res = await request(
+			organizer,
+			"POST",
+			"/api/events/00000000-0000-0000-0000-000000000000/registrations",
+			{ name: "Nobody" },
+		);
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("GET /registrations", () => {
+	let id: string;
+	let list: string;
+
+	beforeAll(async () => {
+		id = await createEvent(organizer);
+		list = `/api/events/${id}/registrations`;
+		await addAttendee(organizer, id, { name: "Ana Lopes" });
+		await addAttendee(organizer, id, { name: "Sam Okoro" });
+		await addAttendee(organizer, id, { name: "100%_Real" });
+	});
+
+	it("lists every attendee of the event only", async () => {
+		const res = await request(organizer, "GET", list);
+		expect(res.status).toBe(200);
+		const names = ((await res.json()) as Attendee[]).map((a) => a.name);
+		expect(names).toEqual(["Ana Lopes", "Sam Okoro", "100%_Real"]);
+	});
+
+	it("searches by part of a name, ignoring case", async () => {
+		const res = await request(organizer, "GET", `${list}?name=OKO`);
+		const found = (await res.json()) as Attendee[];
+		expect(found.map((a) => a.name)).toEqual(["Sam Okoro"]);
+	});
+
+	it("treats % and _ in a search as plain characters", async () => {
+		const percent = await request(organizer, "GET", `${list}?name=%25`);
+		expect(((await percent.json()) as Attendee[]).map((a) => a.name)).toEqual([
+			"100%_Real",
+		]);
+		const underscore = await request(organizer, "GET", `${list}?name=a_a`);
+		expect(await underscore.json()).toEqual([]);
+	});
+
+	it("searches by registration ID, ignoring case", async () => {
+		const all = (await (
+			await request(organizer, "GET", list)
+		).json()) as Attendee[];
+		const { registrationId } = all[1] as Attendee;
+		const res = await request(
+			organizer,
+			"GET",
+			`${list}?registrationId=${registrationId.toLowerCase()}`,
+		);
+		expect(((await res.json()) as Attendee[]).map((a) => a.name)).toEqual([
+			"Sam Okoro",
+		]);
+	});
+
+	it("returns nothing when nobody matches", async () => {
+		const res = await request(organizer, "GET", `${list}?name=zzz`);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual([]);
+	});
+
+	it("does not find another organizer's event", async () => {
+		const res = await request(other, "GET", list);
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("GET /registrations/:registrationId", () => {
+	it("returns one attendee", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Alan" });
+		const res = await request(
+			organizer,
+			"GET",
+			`${base()}/${added.registrationId}`,
+		);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ name: "Alan" });
+	});
+
+	it("returns 404 for an unknown code or one in another event", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Edsger" });
+		const otherEvent = await createEvent(organizer);
+		const elsewhere = await request(
+			organizer,
+			"GET",
+			`/api/events/${otherEvent}/registrations/${added.registrationId}`,
+		);
+		expect(elsewhere.status).toBe(404);
+		const unknown = await request(organizer, "GET", `${base()}/nope`);
+		expect(unknown.status).toBe(404);
+	});
+
+	it("hides it from another organizer", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Barbara" });
+		const res = await request(
+			other,
+			"GET",
+			`${base()}/${added.registrationId}`,
+		);
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("PATCH /registrations/:registrationId", () => {
+	it("changes only the fields sent", async () => {
+		const added = await addAttendee(organizer, eventId, {
+			name: "Linus",
+			source: "email",
+			segment: "dev",
+		});
+		const res = await request(
+			organizer,
+			"PATCH",
+			`${base()}/${added.registrationId}`,
+			{ name: "Linus T", source: null },
+		);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			registrationId: added.registrationId,
+			name: "Linus T",
+			source: null,
+			segment: "dev",
+		});
+	});
+
+	it("rejects an empty change, a bad value and checked-in changes", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Ken" });
+		const path = `${base()}/${added.registrationId}`;
+		for (const body of [{}, { name: " " }, { checkedInAt: "2026-12-10" }]) {
+			const res = await request(organizer, "PATCH", path, body);
+			expect(res.status).toBe(400);
+		}
+	});
+
+	it("returns 404 for another organizer", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Dennis" });
+		const res = await request(
+			other,
+			"PATCH",
+			`${base()}/${added.registrationId}`,
+			{ name: "Hacked" },
+		);
+		expect(res.status).toBe(404);
+	});
+});
+
+describe("a completed event", () => {
+	it("locks adding and editing attendees", async () => {
+		const id = await createEvent(organizer);
+		const added = await addAttendee(organizer, id, { name: "Late" });
+
+		const admin = createClient(
+			process.env.SUPABASE_URL as string,
+			process.env.SUPABASE_SECRET_KEY as string,
+			{ auth: { persistSession: false, autoRefreshToken: false } },
+		);
+		const { error } = await admin
+			.from("events")
+			.update({ status: "completed", ends_at: "2026-12-10T20:30:00+00:00" })
+			.eq("id", id);
+		expect(error).toBeNull();
+
+		const create = await request(
+			organizer,
+			"POST",
+			`/api/events/${id}/registrations`,
+			{ name: "Too late" },
+		);
+		expect(create.status).toBe(409);
+		const edit = await request(
+			organizer,
+			"PATCH",
+			`/api/events/${id}/registrations/${added.registrationId}`,
+			{ name: "Changed" },
+		);
+		expect(edit.status).toBe(409);
+	});
+});
