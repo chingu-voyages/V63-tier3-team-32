@@ -332,3 +332,146 @@ describe("a completed event", () => {
 		expect(edit.status).toBe(409);
 	});
 });
+
+describe("check-in", () => {
+	const checkIn = (token: string, id: string, code: string) =>
+		request(token, "POST", `/api/events/${id}/registrations/${code}/check-in`);
+	const undo = (token: string, id: string, code: string) =>
+		request(
+			token,
+			"DELETE",
+			`/api/events/${id}/registrations/${code}/check-in`,
+		);
+
+	it.each([
+		["POST", "/api/events/x/registrations/K7Q2MX/check-in"],
+		["DELETE", "/api/events/x/registrations/K7Q2MX/check-in"],
+	])("%s %s needs a token", async (method, path) => {
+		const res = await app.request(path, { method });
+		expect(res.status).toBe(401);
+	});
+
+	it("checks an attendee in and shows it when read back", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Margaret" });
+		const res = await checkIn(organizer, eventId, added.registrationId);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as Attendee;
+		expect(body.checkedInAt).toEqual(expect.any(String));
+
+		const read = await request(
+			organizer,
+			"GET",
+			`${base()}/${added.registrationId}`,
+		);
+		expect(((await read.json()) as Attendee).checkedInAt).toBe(
+			body.checkedInAt,
+		);
+	});
+
+	it("accepts the code in lower case", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Hedy" });
+		const res = await checkIn(
+			organizer,
+			eventId,
+			added.registrationId.toLowerCase(),
+		);
+		expect(res.status).toBe(200);
+	});
+
+	it("rejects a second check-in and keeps the first time", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Katherine" });
+		const first = (await (
+			await checkIn(organizer, eventId, added.registrationId)
+		).json()) as Attendee;
+
+		const second = await checkIn(organizer, eventId, added.registrationId);
+		expect(second.status).toBe(409);
+		expect(await second.json()).toMatchObject({ error: { code: "conflict" } });
+
+		const read = await request(
+			organizer,
+			"GET",
+			`${base()}/${added.registrationId}`,
+		);
+		expect(((await read.json()) as Attendee).checkedInAt).toBe(
+			first.checkedInAt,
+		);
+	});
+
+	it("lets only one of two simultaneous check-ins win", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Radia" });
+		const results = await Promise.all([
+			checkIn(organizer, eventId, added.registrationId),
+			checkIn(organizer, eventId, added.registrationId),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+	});
+
+	it("undoes a check-in, which can then be repeated", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Frances" });
+		await checkIn(organizer, eventId, added.registrationId);
+
+		const res = await undo(organizer, eventId, added.registrationId);
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as Attendee).checkedInAt).toBeNull();
+
+		const again = await checkIn(organizer, eventId, added.registrationId);
+		expect(again.status).toBe(200);
+	});
+
+	it("treats undo on an attendee who is not checked in as a no-op", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Jean" });
+		const res = await undo(organizer, eventId, added.registrationId);
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as Attendee).checkedInAt).toBeNull();
+	});
+
+	it("does not change anything else about the attendee", async () => {
+		const added = await addAttendee(organizer, eventId, {
+			name: "Mary",
+			source: "social",
+		});
+		const res = await checkIn(organizer, eventId, added.registrationId);
+		expect(await res.json()).toMatchObject({
+			name: "Mary",
+			source: "social",
+		});
+	});
+
+	it("returns 404 for an unknown code, another event or another organizer", async () => {
+		const added = await addAttendee(organizer, eventId, { name: "Evelyn" });
+		const otherEvent = await createEvent(organizer);
+		for (const res of [
+			await checkIn(organizer, eventId, "ZZZZZZ"),
+			await checkIn(organizer, eventId, "nope"),
+			await checkIn(organizer, otherEvent, added.registrationId),
+			await checkIn(other, eventId, added.registrationId),
+			await undo(other, eventId, added.registrationId),
+		]) {
+			expect(res.status).toBe(404);
+		}
+	});
+
+	it("is locked once the event is completed", async () => {
+		const id = await createEvent(organizer);
+		const added = await addAttendee(organizer, id, { name: "Late" });
+		await checkIn(organizer, id, added.registrationId);
+		const other2 = await addAttendee(organizer, id, { name: "Later" });
+
+		const admin = createClient(
+			process.env.SUPABASE_URL as string,
+			process.env.SUPABASE_SECRET_KEY as string,
+			{ auth: { persistSession: false, autoRefreshToken: false } },
+		);
+		const { error } = await admin
+			.from("events")
+			.update({ status: "completed", ends_at: "2026-12-10T20:30:00+00:00" })
+			.eq("id", id);
+		expect(error).toBeNull();
+
+		expect((await checkIn(organizer, id, other2.registrationId)).status).toBe(
+			409,
+		);
+		expect((await undo(organizer, id, added.registrationId)).status).toBe(409);
+	});
+});

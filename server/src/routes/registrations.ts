@@ -1,9 +1,9 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { apiError } from "../lib/errors.js";
 import { validate } from "../lib/validate.js";
-import { requireOrganizer } from "../middleware/auth.js";
+import { type OrganizerEnv, requireOrganizer } from "../middleware/auth.js";
 import {
 	generateRegistrationId,
 	REGISTRATION_ID_PATTERN,
@@ -23,6 +23,31 @@ const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
 
 const EVENT_NOT_FOUND = "Event not found";
 const REGISTRATION_NOT_FOUND = "Attendee not found";
+
+const alreadyCheckedIn = (c: Context) =>
+	apiError(c, 409, "conflict", "Attendee is already checked in");
+
+// Loads the attendee for a check-in route, or answers 404 / 409.
+async function findForCheckIn(c: Context<OrganizerEnv>) {
+	const eventId = z.uuid().safeParse(c.req.param("eventId"));
+	const registrationId = c.req.param("registrationId")?.toUpperCase() ?? "";
+	if (!eventId.success || !REGISTRATION_ID_PATTERN.test(registrationId)) {
+		return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+	}
+
+	const { data, error } = await c.var.db
+		.from("registrations")
+		.select("id, checked_in_at, events(status)")
+		.eq("event_id", eventId.data)
+		.eq("registration_id", registrationId)
+		.maybeSingle();
+	if (error) throw new Error(`Reading attendee: ${error.message}`);
+	if (!data) return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+	if (data.events?.status === "completed") {
+		return apiError(c, 409, "conflict", "The event is completed");
+	}
+	return data;
+}
 
 // Mounted under /api/events/:eventId/registrations in app.ts.
 export const registrationsRoute = new Hono()
@@ -153,7 +178,39 @@ export const registrationsRoute = new Hono()
 			if (error) throw new Error(`Updating attendee: ${error.message}`);
 			return c.json(toRegistration(data), 200);
 		},
-	);
+	)
+	// POST /api/events/:eventId/registrations/:registrationId/check-in
+	.post("/:registrationId/check-in", requireOrganizer, async (c) => {
+		const found = await findForCheckIn(c);
+		if (found instanceof Response) return found;
+		if (found.checked_in_at) return alreadyCheckedIn(c);
+
+		// The filter makes a concurrent second check-in match no row.
+		const { data, error } = await c.var.db
+			.from("registrations")
+			.update({ checked_in_at: new Date().toISOString() })
+			.eq("id", found.id)
+			.is("checked_in_at", null)
+			.select()
+			.maybeSingle();
+		if (error) throw new Error(`Checking in attendee: ${error.message}`);
+		if (!data) return alreadyCheckedIn(c);
+		return c.json(toRegistration(data), 200);
+	})
+	// DELETE /api/events/:eventId/registrations/:registrationId/check-in
+	.delete("/:registrationId/check-in", requireOrganizer, async (c) => {
+		const found = await findForCheckIn(c);
+		if (found instanceof Response) return found;
+
+		const { data, error } = await c.var.db
+			.from("registrations")
+			.update({ checked_in_at: null })
+			.eq("id", found.id)
+			.select()
+			.single();
+		if (error) throw new Error(`Undoing check-in: ${error.message}`);
+		return c.json(toRegistration(data), 200);
+	});
 
 // The validator throws on a body that is not JSON.
 registrationsRoute.onError((err, c) => {
