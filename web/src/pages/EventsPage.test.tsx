@@ -78,6 +78,13 @@ describe("events page", () => {
 		expect(router.state.location.pathname).toBe("/events/evt-2");
 	});
 
+	it("links to the new event form", async () => {
+		const router = renderPage();
+		await screen.findByText("Community Tech Meetup");
+		fireEvent.click(screen.getByRole("link", { name: "+ New event" }));
+		expect(router.state.location.pathname).toBe("/events/new");
+	});
+
 	it("filters by status through the API", async () => {
 		renderPage();
 		await screen.findByText("Community Tech Meetup");

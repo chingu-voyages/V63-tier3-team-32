@@ -60,7 +60,15 @@ export function EventsPage() {
 
 	return (
 		<section>
-			<h1>My events</h1>
+			<div className="flex items-center justify-between gap-4">
+				<h1>My events</h1>
+				<Link
+					to="/events/new"
+					className="rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg no-underline hover:opacity-90"
+				>
+					+ New event
+				</Link>
+			</div>
 			<div className="mb-4 flex flex-wrap gap-2">
 				{FILTERS.map(([value, label]) => (
 					<button
@@ -78,7 +86,9 @@ export function EventsPage() {
 			{error && <p role="alert">{error}</p>}
 			{events?.length === 0 && (
 				<p className="text-muted">
-					{filter === "all" ? "No events yet." : "No events match this filter."}
+					{filter === "all"
+						? "No events yet. Use New event to create one."
+						: "No events match this filter."}
 				</p>
 			)}
 			{events && events.length > 0 && (
