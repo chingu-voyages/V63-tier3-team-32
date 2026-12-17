@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { client } from "../api";
 import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
 import { CompleteEvent } from "./CompleteEvent";
@@ -209,7 +209,8 @@ export function EventPage() {
 			</h2>
 			{locked && (
 				<p className="text-muted">
-					This event is completed, so the list is read-only.
+					This event is completed, so the list is read-only.{" "}
+					<Link to={`/events/${eventId}/results`}>View results</Link>
 				</p>
 			)}
 			<div className="flex gap-2">
