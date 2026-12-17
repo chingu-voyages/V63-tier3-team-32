@@ -12,7 +12,7 @@ import { routes } from "./routes";
 // The events page still shows the scaffold's demo list, which calls the API.
 vi.mock("./api", () => {
 	const json = (body: unknown) => () =>
-		Promise.resolve({ json: () => Promise.resolve(body) });
+		Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
 	return {
 		client: {
 			api: {
