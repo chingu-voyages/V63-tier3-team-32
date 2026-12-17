@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { eventsRoute } from "./routes/events.js";
+import { figuresRoute } from "./routes/figures.js";
 import { healthRoute } from "./routes/health.js";
 import { registrationsRoute } from "./routes/registrations.js";
 
@@ -7,7 +8,8 @@ import { registrationsRoute } from "./routes/registrations.js";
 const app = new Hono()
 	.route("/api/health", healthRoute)
 	.route("/api/events", eventsRoute)
-	.route("/api/events/:eventId/registrations", registrationsRoute);
+	.route("/api/events/:eventId/registrations", registrationsRoute)
+	.route("/api/events/:eventId/figures", figuresRoute);
 
 export type AppType = typeof app;
 export default app;
