@@ -12,6 +12,7 @@
 	"dependencies": {
 		"@event-planner/db-types": "workspace:*",
 		"@hono/node-server": "^2.1.8",
+		"@hono/zod-validator": "^0.9.1",
 		"@supabase/supabase-js": "^2.x",
 		"@openrouter/sdk": "1.5.148",
 		"hono": "^4.13.18",

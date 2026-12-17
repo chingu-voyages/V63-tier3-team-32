@@ -34,6 +34,10 @@ topic, majority vote).
 | 24 | 2026-12-02 | Front-end routing and styling | React Router + plain CSS with variables · React Router + Tailwind CSS | React Router and Tailwind CSS | Sprint 4 meeting. Replaces the plain CSS announced in #70 |
 | 25 | 2026-12-02 | Secrets | — | The team's secrets are stored in Infisical. You need an Infisical account to access them | One shared place for the team's secrets |
 | 26 | 2026-12-02 | LLM provider (poll 12) | OpenRouter · Google Gemini API free tier · let the #75 owner decide | OpenRouter with free models, called directly and validated with Zod (row 8). Owner: Rishabh (#75, PR #96) | Free models and an easy switch between models; no paid service |
+| 27 | 2026-12-05 | API validation errors (extends row 18) | — | Errors may carry `fields`: one message per invalid field | The form can show each error next to its input (#33) |
+| 28 | 2026-12-05 | Server access to events | Act as the Organizer (their token, RLS applies) · secret key with checks in code | The server verifies the Supabase access token and queries with the publishable key as that Organizer | The database enforces who sees what; guests need no special case (#33) |
+| 29 | 2026-12-05 | Route tests with a database | Local Supabase · mock the client | Events route tests run against a local Supabase, in CI too | Tests row-level security for real (#33) |
+| 30 | 2026-12-05 | Publishing and editing events (extends row 18) | — | `PATCH` with `status: upcoming` publishes a draft and needs start, end and location. Published events cannot clear their end. Completed events stay editable | Matches the database rule for leaving draft (#55) |
 
 ## API endpoints (agreed 2026-11-25)
 

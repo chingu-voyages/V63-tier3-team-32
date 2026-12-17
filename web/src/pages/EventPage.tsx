@@ -1,9 +1,302 @@
-// Placeholder until US-04 (#56).
+import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router";
+import { client } from "../api";
+import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
+import { CompleteEvent } from "./CompleteEvent";
+
+type Event = {
+	name: string;
+	startsAt: string | null;
+	endsAt: string | null;
+	revenue: number | null;
+	timezone: string;
+	location: string;
+	status: "draft" | "upcoming" | "completed";
+};
+
+type Attendee = {
+	registrationId: string;
+	name: string;
+	email: string | null;
+	source: AttendeeInput["source"];
+	checkedInAt: string | null;
+};
+
+type ApiFailure = {
+	error?: { message?: string; fields?: Record<string, string> };
+};
+
+// A registration ID is six characters from the server's alphabet.
+const LOOKS_LIKE_ID = /^[A-HJKMNP-Z2-9]{6}$/i;
+
+function formatStart(event: Event) {
+	if (!event.startsAt) return "No start date yet";
+	return new Intl.DateTimeFormat("en-GB", {
+		dateStyle: "full",
+		timeStyle: "short",
+		timeZone: event.timezone,
+	}).format(new Date(event.startsAt));
+}
+
+function formatTime(iso: string, timeZone: string) {
+	return new Intl.DateTimeFormat("en-GB", {
+		timeStyle: "short",
+		timeZone,
+	}).format(new Date(iso));
+}
+
+async function failure(res: Response) {
+	const body = (await res.json().catch(() => ({}))) as ApiFailure;
+	return {
+		message: body.error?.message ?? "Something went wrong",
+		fields: body.error?.fields ?? {},
+	};
+}
+
 export function EventPage() {
+	const { eventId = "" } = useParams();
+	const [event, setEvent] = useState<Event | null>(null);
+	const [attendees, setAttendees] = useState<Attendee[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [loadError, setLoadError] = useState<string>();
+	const [search, setSearch] = useState("");
+	const [editing, setEditing] = useState<Attendee | "new" | null>(null);
+	const [formError, setFormError] = useState<string>();
+	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+	const loadAttendees = useCallback(async () => {
+		const term = search.trim();
+		const requests = term
+			? [
+					client.api.events[":eventId"].registrations.$get({
+						param: { eventId },
+						query: { name: term },
+					}),
+				]
+			: [
+					client.api.events[":eventId"].registrations.$get({
+						param: { eventId },
+						query: {},
+					}),
+				];
+		if (LOOKS_LIKE_ID.test(term)) {
+			requests.push(
+				client.api.events[":eventId"].registrations.$get({
+					param: { eventId },
+					query: { registrationId: term },
+				}),
+			);
+		}
+
+		const found = new Map<string, Attendee>();
+		for (const res of await Promise.all(requests)) {
+			if (!res.ok) throw new Error((await failure(res)).message);
+			for (const a of (await res.json()) as Attendee[]) {
+				found.set(a.registrationId, a);
+			}
+		}
+		return [...found.values()];
+	}, [eventId, search]);
+
+	useEffect(() => {
+		let current = true;
+		client.api.events[":id"]
+			.$get({ param: { id: eventId } })
+			.then(async (res) => {
+				if (!res.ok) throw new Error((await failure(res)).message);
+				if (current) setEvent((await res.json()) as Event);
+			})
+			.catch((e: Error) => current && setLoadError(e.message));
+		return () => {
+			current = false;
+		};
+	}, [eventId]);
+
+	useEffect(() => {
+		let current = true;
+		loadAttendees()
+			.then((list) => {
+				if (!current) return;
+				setAttendees(list);
+				setLoadError(undefined);
+			})
+			.catch((e: Error) => current && setLoadError(e.message))
+			.finally(() => current && setLoading(false));
+		return () => {
+			current = false;
+		};
+	}, [loadAttendees]);
+
+	async function setCheckIn(a: Attendee, checkedIn: boolean) {
+		const route =
+			client.api.events[":eventId"].registrations[":registrationId"][
+				"check-in"
+			];
+		const params = { param: { eventId, registrationId: a.registrationId } };
+		const res = await (checkedIn ? route.$post(params) : route.$delete(params));
+		if (!res.ok) {
+			setLoadError((await failure(res)).message);
+			return;
+		}
+		setLoadError(undefined);
+		setAttendees(await loadAttendees());
+	}
+
+	function close() {
+		setEditing(null);
+		setFormError(undefined);
+		setFieldErrors({});
+	}
+
+	async function save(input: AttendeeInput) {
+		const res =
+			editing === "new" || editing === null
+				? await client.api.events[":eventId"].registrations.$post({
+						param: { eventId },
+						json: {
+							name: input.name,
+							email: input.email ?? undefined,
+							source: input.source ?? undefined,
+						},
+					})
+				: await client.api.events[":eventId"].registrations[
+						":registrationId"
+					].$patch({
+						param: { eventId, registrationId: editing.registrationId },
+						json: input,
+					});
+		if (!res.ok) {
+			const f = await failure(res);
+			setFormError(f.message);
+			setFieldErrors(f.fields);
+			return;
+		}
+		close();
+		setAttendees(await loadAttendees());
+	}
+
+	if (loadError && !event) {
+		return (
+			<section>
+				<h1>Event</h1>
+				<p role="alert">{loadError}</p>
+			</section>
+		);
+	}
+
+	const locked = event?.status === "completed";
+
 	return (
 		<section>
-			<h1>Event</h1>
-			<p>Coming soon.</p>
+			<h1>{event?.name ?? "Event"}</h1>
+			{event && (
+				<p className="text-muted">
+					{formatStart(event)} · {event.location}
+				</p>
+			)}
+
+			{event && (
+				<CompleteEvent
+					eventId={eventId}
+					event={event}
+					onChanged={(updated) => setEvent(updated as Event)}
+				/>
+			)}
+
+			<h2>
+				Attendees ({attendees.length}) ·{" "}
+				{attendees.filter((a) => a.checkedInAt).length} checked in
+			</h2>
+			{locked && (
+				<p className="text-muted">
+					This event is completed, so the list is read-only.{" "}
+					<Link to={`/events/${eventId}/results`}>View results</Link>
+				</p>
+			)}
+			<div className="flex gap-2">
+				<input
+					type="search"
+					aria-label="Search name or registration ID"
+					placeholder="Search name or registration ID…"
+					value={search}
+					onChange={(e) => setSearch(e.target.value)}
+					className="w-full rounded border border-line bg-surface px-3 py-1.5 text-fg"
+				/>
+				<button
+					type="button"
+					disabled={locked}
+					onClick={() => setEditing("new")}
+					className="whitespace-nowrap rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-50"
+				>
+					+ Attendee
+				</button>
+			</div>
+
+			{editing && (
+				<AttendeeForm
+					key={editing === "new" ? "new" : editing.registrationId}
+					initial={editing === "new" ? undefined : editing}
+					submitLabel={editing === "new" ? "Add attendee" : "Save changes"}
+					error={formError}
+					fieldErrors={fieldErrors}
+					onSubmit={save}
+					onCancel={close}
+				/>
+			)}
+
+			{loadError && <p role="alert">{loadError}</p>}
+			{!loading && attendees.length === 0 && !loadError && (
+				<p className="text-muted">
+					{search.trim() ? "No attendees match." : "No attendees yet."}
+				</p>
+			)}
+			<ul className="m-0 mt-4 list-none divide-y divide-line rounded border border-line bg-surface p-0">
+				{attendees.map((a) => (
+					<li
+						key={a.registrationId}
+						className="flex items-center gap-4 px-4 py-2"
+					>
+						<span className="flex-1 font-semibold">{a.name}</span>
+						<code>{a.registrationId}</code>
+						<span className="w-20 text-muted">{a.source ?? "unknown"}</span>
+						{a.checkedInAt ? (
+							<>
+								<span>
+									✓ {event ? formatTime(a.checkedInAt, event.timezone) : ""}
+								</span>
+								<button
+									type="button"
+									disabled={locked}
+									onClick={() => setCheckIn(a, false)}
+									aria-label={`Undo check-in for ${a.name}`}
+									className="rounded border border-line px-3 py-1 disabled:opacity-50"
+								>
+									Undo
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								disabled={locked}
+								onClick={() => setCheckIn(a, true)}
+								aria-label={`Check in ${a.name}`}
+								className="rounded bg-primary px-3 py-1 font-semibold text-primary-fg disabled:opacity-50"
+							>
+								Check in
+							</button>
+						)}
+						<button
+							type="button"
+							disabled={locked}
+							onClick={() => setEditing(a)}
+							aria-label={`Edit ${a.name}`}
+							className="rounded border border-line px-3 py-1 disabled:opacity-50"
+						>
+							Edit
+						</button>
+					</li>
+				))}
+			</ul>
 		</section>
 	);
 }
