@@ -31,6 +31,9 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.9.1
         version: 0.9.1(hono@4.13.18)(zod@4.6.7)
+      '@openrouter/sdk':
+        specifier: 1.5.148
+        version: 1.5.148
       '@supabase/supabase-js':
         specifier: ^2.x
         version: 2.120.0
