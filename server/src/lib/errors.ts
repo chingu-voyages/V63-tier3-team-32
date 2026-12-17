@@ -1,8 +1,12 @@
 import type { Context } from "hono";
 
-export type ErrorCode = "validation_error" | "unauthorized" | "not_found";
+export type ErrorCode =
+	| "validation_error"
+	| "unauthorized"
+	| "not_found"
+	| "conflict";
 
-export function apiError<S extends 400 | 401 | 404>(
+export function apiError<S extends 400 | 401 | 404 | 409>(
 	c: Context,
 	status: S,
 	code: ErrorCode,

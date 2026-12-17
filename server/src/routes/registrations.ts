@@ -1,31 +1,168 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+import { apiError } from "../lib/errors.js";
+import { validate } from "../lib/validate.js";
+import { requireOrganizer } from "../middleware/auth.js";
+import {
+	generateRegistrationId,
+	REGISTRATION_ID_PATTERN,
+} from "../registrations/id.js";
+import { toChanges, toRegistration, toRow } from "../registrations/mapping.js";
+import {
+	CreateRegistrationSchema,
+	ListRegistrationsQuerySchema,
+	UpdateRegistrationSchema,
+} from "../registrations/schemas.js";
 
-const registrations = [
-	{
-		registrationId: "K7M2QX",
-		eventId: "evt_1",
-		name: "Ada Lovelace",
-		source: "Email",
-		checkedIn: false,
-	},
-	{
-		registrationId: "P4T9WB",
-		eventId: "evt_1",
-		name: "Grace Hopper",
-		source: null,
-		checkedIn: false,
-	},
-	{
-		registrationId: "H3N8ZD",
-		eventId: "evt_2",
-		name: "Alan Turing",
-		source: "Referral",
-		checkedIn: true,
-	},
-];
+const UNIQUE_VIOLATION = "23505";
+const MAX_ID_ATTEMPTS = 5;
+
+// Escapes the characters that LIKE treats as wildcards.
+const likePattern = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
+const EVENT_NOT_FOUND = "Event not found";
+const REGISTRATION_NOT_FOUND = "Attendee not found";
 
 // Mounted under /api/events/:eventId/registrations in app.ts.
-export const registrationsRoute = new Hono().get("/", (c) => {
-	const eventId = c.req.param("eventId");
-	return c.json(registrations.filter((r) => r.eventId === eventId));
+export const registrationsRoute = new Hono()
+	// GET /api/events/:eventId/registrations?name=&registrationId=
+	.get(
+		"/",
+		requireOrganizer,
+		validate("query", ListRegistrationsQuerySchema),
+		async (c) => {
+			const eventId = z.uuid().safeParse(c.req.param("eventId"));
+			if (!eventId.success) {
+				return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
+			}
+			const event = await c.var.db
+				.from("events")
+				.select("id")
+				.eq("id", eventId.data)
+				.maybeSingle();
+			if (event.error) throw new Error(`Reading event: ${event.error.message}`);
+			if (!event.data) return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
+
+			const { name, registrationId } = c.req.valid("query");
+			let query = c.var.db
+				.from("registrations")
+				.select("*")
+				.eq("event_id", eventId.data)
+				.order("created_at");
+			if (name) query = query.ilike("name", likePattern(name));
+			if (registrationId) {
+				query = query.eq("registration_id", registrationId.toUpperCase());
+			}
+
+			const { data, error } = await query;
+			if (error) throw new Error(`Listing attendees: ${error.message}`);
+			return c.json(data.map(toRegistration), 200);
+		},
+	)
+	// POST /api/events/:eventId/registrations
+	.post(
+		"/",
+		requireOrganizer,
+		validate("json", CreateRegistrationSchema),
+		async (c) => {
+			const eventId = z.uuid().safeParse(c.req.param("eventId"));
+			if (!eventId.success) {
+				return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
+			}
+			const event = await c.var.db
+				.from("events")
+				.select("status")
+				.eq("id", eventId.data)
+				.maybeSingle();
+			if (event.error) throw new Error(`Reading event: ${event.error.message}`);
+			if (!event.data) return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
+			if (event.data.status === "completed") {
+				return apiError(c, 409, "conflict", "The event is completed");
+			}
+
+			const body = c.req.valid("json");
+			// A code that is already taken in this event is retried with a new one.
+			for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
+				const { data, error } = await c.var.db
+					.from("registrations")
+					.insert(toRow(body, eventId.data, generateRegistrationId()))
+					.select()
+					.single();
+				if (!error) return c.json(toRegistration(data), 201);
+				if (error.code !== UNIQUE_VIOLATION) {
+					throw new Error(`Adding attendee: ${error.message}`);
+				}
+			}
+			throw new Error("Adding attendee: no free registration ID");
+		},
+	)
+	// GET /api/events/:eventId/registrations/:registrationId
+	.get("/:registrationId", requireOrganizer, async (c) => {
+		const eventId = z.uuid().safeParse(c.req.param("eventId"));
+		const registrationId = c.req.param("registrationId").toUpperCase();
+		if (!eventId.success || !REGISTRATION_ID_PATTERN.test(registrationId)) {
+			return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+		}
+
+		const { data, error } = await c.var.db
+			.from("registrations")
+			.select("*")
+			.eq("event_id", eventId.data)
+			.eq("registration_id", registrationId)
+			.maybeSingle();
+		if (error) throw new Error(`Reading attendee: ${error.message}`);
+		// Row-level security also hides other Organizers' attendees.
+		if (!data) return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+		return c.json(toRegistration(data), 200);
+	})
+	// PATCH /api/events/:eventId/registrations/:registrationId
+	.patch(
+		"/:registrationId",
+		requireOrganizer,
+		validate("json", UpdateRegistrationSchema),
+		async (c) => {
+			const eventId = z.uuid().safeParse(c.req.param("eventId"));
+			const registrationId = c.req.param("registrationId").toUpperCase();
+			if (!eventId.success || !REGISTRATION_ID_PATTERN.test(registrationId)) {
+				return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+			}
+
+			const current = await c.var.db
+				.from("registrations")
+				.select("id, events(status)")
+				.eq("event_id", eventId.data)
+				.eq("registration_id", registrationId)
+				.maybeSingle();
+			if (current.error) {
+				throw new Error(`Reading attendee: ${current.error.message}`);
+			}
+			if (!current.data) {
+				return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
+			}
+			if (current.data.events?.status === "completed") {
+				return apiError(c, 409, "conflict", "The event is completed");
+			}
+
+			const { data, error } = await c.var.db
+				.from("registrations")
+				.update(toChanges(c.req.valid("json")))
+				.eq("id", current.data.id)
+				.select()
+				.single();
+			if (error) throw new Error(`Updating attendee: ${error.message}`);
+			return c.json(toRegistration(data), 200);
+		},
+	);
+
+// The validator throws on a body that is not JSON.
+registrationsRoute.onError((err, c) => {
+	if (err instanceof HTTPException && err.status === 400) {
+		return apiError(c, 400, "validation_error", "Invalid request body");
+	}
+	console.error(err);
+	return c.json(
+		{ error: { code: "internal_error", message: "Something went wrong" } },
+		500,
+	);
 });
