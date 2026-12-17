@@ -1,0 +1,234 @@
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { routes } from "../routes";
+
+const api = vi.hoisted(() => ({
+	getEvent: vi.fn(),
+	list: vi.fn(),
+	create: vi.fn(),
+	update: vi.fn(),
+}));
+
+vi.mock("../api", () => ({
+	client: {
+		api: {
+			events: {
+				":id": { $get: api.getEvent },
+				":eventId": {
+					registrations: {
+						$get: api.list,
+						$post: api.create,
+						":registrationId": { $patch: api.update },
+					},
+				},
+			},
+		},
+	},
+}));
+
+const reply = (body: unknown, ok = true) =>
+	Promise.resolve({ ok, json: () => Promise.resolve(body) });
+
+const event = {
+	name: "Spring Meetup",
+	startsAt: "2026-12-10T18:30:00+00:00",
+	timezone: "Europe/London",
+	location: "Community Hall",
+	status: "upcoming",
+};
+
+const ada = {
+	registrationId: "K7Q2MX",
+	name: "Ada Lovelace",
+	email: null,
+	source: "email",
+};
+const sam = {
+	registrationId: "P4W9TC",
+	name: "Sam Okoro",
+	email: null,
+	source: null,
+};
+
+function renderPage() {
+	const router = createMemoryRouter(routes, {
+		initialEntries: ["/events/evt-1"],
+	});
+	render(<RouterProvider router={router} />);
+}
+
+beforeEach(() => {
+	api.getEvent.mockImplementation(() => reply(event));
+	api.list.mockImplementation(() => reply([ada, sam]));
+});
+
+afterEach(() => {
+	cleanup();
+	vi.resetAllMocks();
+});
+
+describe("event page attendees", () => {
+	it("shows the event and its attendees", async () => {
+		renderPage();
+		expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
+		expect(screen.getByText("Sam Okoro")).toBeTruthy();
+		expect(screen.getByText("K7Q2MX")).toBeTruthy();
+		expect(screen.getByText("unknown")).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "Spring Meetup" })).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "Attendees (2)" })).toBeTruthy();
+	});
+
+	it("says so when there are no attendees", async () => {
+		api.list.mockImplementation(() => reply([]));
+		renderPage();
+		expect(await screen.findByText("No attendees yet.")).toBeTruthy();
+	});
+
+	it("searches by name as the organizer types", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.list.mockImplementation(() => reply([sam]));
+		fireEvent.change(screen.getByLabelText(/search name/i), {
+			target: { value: "okoro" },
+		});
+		await waitFor(() => expect(screen.queryByText("Ada Lovelace")).toBeNull());
+		expect(screen.getByText("Sam Okoro")).toBeTruthy();
+		expect(api.list).toHaveBeenLastCalledWith({
+			param: { eventId: "evt-1" },
+			query: { name: "okoro" },
+		});
+	});
+
+	it("also searches by registration ID when the text looks like one", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.list.mockImplementation(({ query }) =>
+			reply(query.registrationId ? [ada] : []),
+		);
+		fireEvent.change(screen.getByLabelText(/search name/i), {
+			target: { value: "k7q2mx" },
+		});
+		await waitFor(() => expect(screen.queryByText("Sam Okoro")).toBeNull());
+		expect(screen.getByText("Ada Lovelace")).toBeTruthy();
+		expect(api.list).toHaveBeenCalledWith({
+			param: { eventId: "evt-1" },
+			query: { registrationId: "k7q2mx" },
+		});
+	});
+
+	it("says so when a search finds nobody", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.list.mockImplementation(() => reply([]));
+		fireEvent.change(screen.getByLabelText(/search name/i), {
+			target: { value: "zzz" },
+		});
+		expect(await screen.findByText("No attendees match.")).toBeTruthy();
+	});
+
+	it("adds an attendee and refreshes the list", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.create.mockImplementation(() => reply({ ...sam, name: "Lee Chen" }));
+		fireEvent.click(screen.getByRole("button", { name: "+ Attendee" }));
+		fireEvent.change(screen.getByLabelText(/^Name/), {
+			target: { value: " Lee Chen " },
+		});
+		fireEvent.change(screen.getByLabelText(/hear about/i), {
+			target: { value: "social" },
+		});
+		api.list.mockImplementation(() =>
+			reply([ada, sam, { ...sam, registrationId: "H2N8RV", name: "Lee Chen" }]),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Add attendee" }));
+
+		expect(await screen.findByText("Lee Chen")).toBeTruthy();
+		expect(api.create).toHaveBeenCalledWith({
+			param: { eventId: "evt-1" },
+			json: { name: "Lee Chen", email: undefined, source: "social" },
+		});
+		expect(screen.queryByRole("button", { name: "Add attendee" })).toBeNull();
+	});
+
+	it("shows the server's message when adding fails", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.create.mockImplementation(() =>
+			reply(
+				{
+					error: { message: "Invalid request", fields: { email: "Bad email" } },
+				},
+				false,
+			),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "+ Attendee" }));
+		fireEvent.change(screen.getByLabelText(/^Name/), {
+			target: { value: "Lee" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Add attendee" }));
+		expect(await screen.findByText("Bad email")).toBeTruthy();
+		expect(screen.getByText("Invalid request")).toBeTruthy();
+	});
+
+	it("edits an attendee and clears their source", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.update.mockImplementation(() => reply({ ...ada, name: "Ada King" }));
+		fireEvent.click(screen.getByRole("button", { name: "Edit Ada Lovelace" }));
+		expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe(
+			"Ada Lovelace",
+		);
+		fireEvent.change(screen.getByLabelText(/^Name/), {
+			target: { value: "Ada King" },
+		});
+		fireEvent.change(screen.getByLabelText(/hear about/i), {
+			target: { value: "" },
+		});
+		api.list.mockImplementation(() => reply([{ ...ada, name: "Ada King" }]));
+		fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+		expect(await screen.findByText("Ada King")).toBeTruthy();
+		expect(api.update).toHaveBeenCalledWith({
+			param: { eventId: "evt-1", registrationId: "K7Q2MX" },
+			json: { name: "Ada King", email: null, source: null },
+		});
+	});
+
+	it("is read-only once the event is completed", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({ ...event, status: "completed" }),
+		);
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		await screen.findByText(/read-only/);
+		expect(
+			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(
+				screen.getByRole("button", {
+					name: "Edit Ada Lovelace",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+	});
+
+	it("shows an error when the event cannot be loaded", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({ error: { message: "Event not found" } }, false),
+		);
+		renderPage();
+		expect(await screen.findByRole("alert")).toHaveProperty(
+			"textContent",
+			"Event not found",
+		);
+	});
+});
