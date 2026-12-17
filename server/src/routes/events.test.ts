@@ -422,3 +422,150 @@ describe("PATCH /api/events/:id", () => {
 		},
 	);
 });
+
+describe("POST /api/events/:id/complete", () => {
+	const past = {
+		...minimal,
+		startsAt: "2026-01-10T18:00:00+00:00",
+		endsAt: "2026-01-10T20:00:00+00:00",
+	};
+
+	function complete(token: string, id: string, body: unknown) {
+		return app.request(`/api/events/${id}/complete`, {
+			method: "POST",
+			headers: { ...auth(token), "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	}
+
+	async function endedEvent() {
+		const id = await createId(organizer, past);
+		const res = await patch(organizer, id, { status: "upcoming" });
+		expect(res.status).toBe(200);
+		return id;
+	}
+
+	it("needs a token", async () => {
+		const res = await app.request(
+			"/api/events/00000000-0000-0000-0000-000000000000/complete",
+			{ method: "POST" },
+		);
+		expect(res.status).toBe(401);
+	});
+
+	it("completes an ended event with its revenue", async () => {
+		const id = await endedEvent();
+		const res = await complete(organizer, id, { revenue: 1250.5 });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			id,
+			status: "completed",
+			revenue: 1250.5,
+		});
+	});
+
+	it("accepts zero revenue", async () => {
+		const id = await endedEvent();
+		const res = await complete(organizer, id, { revenue: 0 });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ revenue: 0 });
+	});
+
+	it("rejects missing, negative, fractional-cent and unknown fields", async () => {
+		const id = await endedEvent();
+		for (const body of [
+			{},
+			{ revenue: -1 },
+			{ revenue: 10.123 },
+			{ revenue: "10" },
+			{ revenue: 5, status: "draft" },
+		]) {
+			const res = await complete(organizer, id, body);
+			expect(res.status).toBe(400);
+		}
+	});
+
+	it("rejects an event that has not ended yet", async () => {
+		const id = await createId(organizer, {
+			...minimal,
+			startsAt: "2099-01-10T18:00:00+00:00",
+			endsAt: "2099-01-10T20:00:00+00:00",
+		});
+		await patch(organizer, id, { status: "upcoming" });
+		const res = await complete(organizer, id, { revenue: 1 });
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: { code: "conflict", message: "The event has not ended yet" },
+		});
+	});
+
+	it("rejects a draft", async () => {
+		const id = await createId(organizer, past);
+		const res = await complete(organizer, id, { revenue: 1 });
+		expect(res.status).toBe(409);
+	});
+
+	it("rejects completing twice and keeps the first revenue", async () => {
+		const id = await endedEvent();
+		await complete(organizer, id, { revenue: 100 });
+		const again = await complete(organizer, id, { revenue: 999 });
+		expect(again.status).toBe(409);
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ revenue: 100 });
+	});
+
+	it("lets only one of two simultaneous completions win", async () => {
+		const id = await endedEvent();
+		const results = await Promise.all([
+			complete(organizer, id, { revenue: 1 }),
+			complete(organizer, id, { revenue: 2 }),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+	});
+
+	it("does not find another organizer's or an unknown event", async () => {
+		const id = await endedEvent();
+		expect((await complete(other, id, { revenue: 1 })).status).toBe(404);
+		expect((await complete(organizer, "nope", { revenue: 1 })).status).toBe(
+			404,
+		);
+	});
+
+	it("locks the attendee list", async () => {
+		const id = await endedEvent();
+		const add = (name: string) =>
+			app.request(`/api/events/${id}/registrations`, {
+				method: "POST",
+				headers: { ...auth(organizer), "Content-Type": "application/json" },
+				body: JSON.stringify({ name }),
+			});
+		expect((await add("Before")).status).toBe(201);
+		await complete(organizer, id, { revenue: 1 });
+		expect((await add("After")).status).toBe(409);
+	});
+
+	it("lets the revenue be corrected afterwards", async () => {
+		const id = await endedEvent();
+		await complete(organizer, id, { revenue: 100 });
+		const res = await patch(organizer, id, { revenue: 120.25 });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			status: "completed",
+			revenue: 120.25,
+		});
+	});
+
+	it("does not accept revenue on an event that is not completed", async () => {
+		const id = await endedEvent();
+		const res = await patch(organizer, id, { revenue: 5 });
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: { fields: { revenue: expect.any(String) } },
+		});
+	});
+
+	it("does not accept revenue when creating an event", async () => {
+		const res = await create(organizer, { ...minimal, revenue: 5 });
+		expect(res.status).toBe(400);
+	});
+});

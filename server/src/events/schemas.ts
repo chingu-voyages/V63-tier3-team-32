@@ -34,6 +34,9 @@ const fields = {
 	registrationLink: z.url({ protocol: /^https?$/ }),
 };
 
+// Only a completed event has revenue, so it is not part of create.
+const revenue = z.number().min(0).max(9_999_999_999.99).multipleOf(0.01);
+
 export const endsAfterStart = (startsAt: string, endsAt: string) =>
 	Date.parse(endsAt) > Date.parse(startsAt);
 
@@ -57,6 +60,7 @@ export const CreateEventSchema = z
 export const UpdateEventSchema = z
 	.strictObject({
 		...fields,
+		revenue,
 		endsAt: fields.endsAt.nullable(),
 		description: fields.description.nullable(),
 		registrationLink: fields.registrationLink.nullable(),
@@ -66,9 +70,14 @@ export const UpdateEventSchema = z
 	.partial()
 	.refine((e) => Object.keys(e).length > 0, "Nothing to change");
 
+export const CompleteEventSchema = z.strictObject({
+	revenue,
+});
+
 export const ListEventsQuerySchema = z.object({
 	status: z.enum(event_status).optional(),
 });
 
 export type CreateEvent = z.infer<typeof CreateEventSchema>;
+export type CompleteEvent = z.infer<typeof CompleteEventSchema>;
 export type UpdateEvent = z.infer<typeof UpdateEventSchema>;

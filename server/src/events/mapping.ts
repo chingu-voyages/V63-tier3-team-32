@@ -40,6 +40,7 @@ export function toChanges(changes: UpdateEvent): TablesUpdate<"events"> {
 		ticket_price: changes.ticketPrice,
 		registration_link: changes.registrationLink,
 		status: changes.status,
+		revenue: changes.revenue,
 	};
 }
 
