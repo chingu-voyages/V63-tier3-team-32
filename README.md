@@ -8,6 +8,7 @@ This project uses **[pnpm](https://pnpm.io)** as its only package manager. `npm 
 
 - [Node.js](https://nodejs.org) 22 or newer
 - pnpm 10.24.x (the exact version is pinned in `package.json` under `packageManager`)
+- [Docker](https://docs.docker.com/get-docker/), for the local database that the server tests use
 
 ### Install pnpm
 
@@ -38,12 +39,18 @@ server/   Hono API on Node               (@event-planner/server)
 
 ### Adding a route (example)
 
-`server/src/routes/events.ts` and `registrations.ts` return mock data and show the pattern:
+`server/src/routes/events.ts` reads and writes Supabase; `registrations.ts` still returns mock data. The pattern:
 
 1. Create a chained `new Hono().get(...)` router in `server/src/routes/`.
 2. Mount it in `server/src/app.ts` with `.route("/api/<path>", router)`. Keep the chain so `AppType` includes it.
-3. Call it from `web` through the typed client. For example, `client.api.events.$get()` is `GET /api/events`, and `client.api.events[":eventId"].registrations.$get({ param: { eventId } })` is `GET /api/events/:eventId/registrations`. See `web/src/components/EventList.tsx`.
+3. Call it from `web` through the typed client. For example, `client.api.health.$get()` is `GET /api/health`, and `client.api.events[":eventId"].registrations.$get({ param: { eventId } })` is `GET /api/events/:eventId/registrations`. See `web/src/App.tsx`.
 4. Add a test with `app.request("/api/...")`, as in `server/src/routes/routes.test.ts`.
+
+### Server settings
+
+The events API needs `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `server/.env` (see `.env.example`). For the local database, run `supabase start`, then `supabase status` prints both values.
+
+Every events request needs `Authorization: Bearer <Supabase access token>`. Row-level security limits each Organizer to their own Events. Errors are `{ error: { code, message, fields? } }`.
 
 ### Run the app
 
@@ -66,7 +73,7 @@ This starts both apps in parallel:
 ```bash
 pnpm typecheck   # strict tsc in every package
 pnpm lint        # Biome (use `pnpm format` to auto-fix)
-pnpm test        # Vitest in every package
+pnpm test        # Vitest in every package (needs `supabase start`)
 pnpm build       # production builds
 ```
 
