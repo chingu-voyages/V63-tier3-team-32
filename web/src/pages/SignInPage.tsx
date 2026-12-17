@@ -1,7 +1,7 @@
 import HCaptcha from "@hcaptcha/react-hcaptcha";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { supabase } from "../supabase";
+import { getSupabaseClient } from "../supabase";
 
 type SignInStatus = "verifying" | "signed_out" | "signing_in" | "signed_in";
 
@@ -17,7 +17,7 @@ export function SignInPage() {
 		let ignore = false;
 
 		async function loadSession() {
-			const { data, error } = await supabase.auth.getSession();
+			const { data, error } = await getSupabaseClient().auth.getSession();
 			if (ignore) return;
 
 			if (error) {
@@ -45,7 +45,7 @@ export function SignInPage() {
 		setStatus("signing_in");
 		setErrorMessage(null);
 
-		const { data, error } = await supabase.auth.signInAnonymously({
+		const { data, error } = await getSupabaseClient().auth.signInAnonymously({
 			options: { captchaToken },
 		});
 

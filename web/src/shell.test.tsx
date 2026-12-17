@@ -19,14 +19,14 @@ function json(body: unknown, status = 200) {
 }
 
 vi.mock("./supabase", () => ({
-	supabase: {
+	getSupabaseClient: () => ({
 		auth: {
 			getSession: () =>
 				Promise.resolve({ data: { session: null }, error: null }),
 			signInAnonymously: () =>
 				Promise.resolve({ data: { session: null }, error: null }),
 		},
-	},
+	}),
 }));
 
 vi.mock("@hcaptcha/react-hcaptcha", () => ({
