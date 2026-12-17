@@ -16,6 +16,7 @@ type Attendee = {
 	name: string;
 	email: string | null;
 	source: AttendeeInput["source"];
+	checkedInAt: string | null;
 };
 
 type ApiFailure = {
@@ -32,6 +33,13 @@ function formatStart(event: Event) {
 		timeStyle: "short",
 		timeZone: event.timezone,
 	}).format(new Date(event.startsAt));
+}
+
+function formatTime(iso: string, timeZone: string) {
+	return new Intl.DateTimeFormat("en-GB", {
+		timeStyle: "short",
+		timeZone,
+	}).format(new Date(iso));
 }
 
 async function failure(res: Response) {
@@ -116,6 +124,21 @@ export function EventPage() {
 		};
 	}, [loadAttendees]);
 
+	async function setCheckIn(a: Attendee, checkedIn: boolean) {
+		const route =
+			client.api.events[":eventId"].registrations[":registrationId"][
+				"check-in"
+			];
+		const params = { param: { eventId, registrationId: a.registrationId } };
+		const res = await (checkedIn ? route.$post(params) : route.$delete(params));
+		if (!res.ok) {
+			setLoadError((await failure(res)).message);
+			return;
+		}
+		setLoadError(undefined);
+		setAttendees(await loadAttendees());
+	}
+
 	function close() {
 		setEditing(null);
 		setFormError(undefined);
@@ -169,7 +192,10 @@ export function EventPage() {
 				</p>
 			)}
 
-			<h2>Attendees ({attendees.length})</h2>
+			<h2>
+				Attendees ({attendees.length}) ·{" "}
+				{attendees.filter((a) => a.checkedInAt).length} checked in
+			</h2>
 			{locked && (
 				<p className="text-muted">
 					This event is completed, so the list is read-only.
@@ -221,6 +247,32 @@ export function EventPage() {
 						<span className="flex-1 font-semibold">{a.name}</span>
 						<code>{a.registrationId}</code>
 						<span className="w-20 text-muted">{a.source ?? "unknown"}</span>
+						{a.checkedInAt ? (
+							<>
+								<span>
+									✓ {event ? formatTime(a.checkedInAt, event.timezone) : ""}
+								</span>
+								<button
+									type="button"
+									disabled={locked}
+									onClick={() => setCheckIn(a, false)}
+									aria-label={`Undo check-in for ${a.name}`}
+									className="rounded border border-line px-3 py-1 disabled:opacity-50"
+								>
+									Undo
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								disabled={locked}
+								onClick={() => setCheckIn(a, true)}
+								aria-label={`Check in ${a.name}`}
+								className="rounded bg-primary px-3 py-1 font-semibold text-primary-fg disabled:opacity-50"
+							>
+								Check in
+							</button>
+						)}
 						<button
 							type="button"
 							disabled={locked}

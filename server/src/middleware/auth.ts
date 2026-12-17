@@ -8,7 +8,7 @@ import { env } from "hono/adapter";
 import { createMiddleware } from "hono/factory";
 import { apiError } from "../lib/errors.js";
 
-type OrganizerEnv = {
+export type OrganizerEnv = {
 	Variables: { organizerId: string; db: SupabaseClient<Database> };
 };
 

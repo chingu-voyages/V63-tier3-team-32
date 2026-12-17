@@ -14,6 +14,8 @@ const api = vi.hoisted(() => ({
 	list: vi.fn(),
 	create: vi.fn(),
 	update: vi.fn(),
+	checkIn: vi.fn(),
+	undo: vi.fn(),
 }));
 
 vi.mock("../api", () => ({
@@ -25,7 +27,10 @@ vi.mock("../api", () => ({
 					registrations: {
 						$get: api.list,
 						$post: api.create,
-						":registrationId": { $patch: api.update },
+						":registrationId": {
+							$patch: api.update,
+							"check-in": { $post: api.checkIn, $delete: api.undo },
+						},
 					},
 				},
 			},
@@ -49,12 +54,14 @@ const ada = {
 	name: "Ada Lovelace",
 	email: null,
 	source: "email",
+	checkedInAt: null,
 };
 const sam = {
 	registrationId: "P4W9TC",
 	name: "Sam Okoro",
 	email: null,
 	source: null,
+	checkedInAt: "2026-12-10T18:42:00+00:00",
 };
 
 function renderPage() {
@@ -82,7 +89,11 @@ describe("event page attendees", () => {
 		expect(screen.getByText("K7Q2MX")).toBeTruthy();
 		expect(screen.getByText("unknown")).toBeTruthy();
 		expect(screen.getByRole("heading", { name: "Spring Meetup" })).toBeTruthy();
-		expect(screen.getByRole("heading", { name: "Attendees (2)" })).toBeTruthy();
+		expect(
+			screen.getByRole("heading", {
+				name: "Attendees (2) · 1 checked in",
+			}),
+		).toBeTruthy();
 	});
 
 	it("says so when there are no attendees", async () => {
@@ -219,6 +230,14 @@ describe("event page attendees", () => {
 				}) as HTMLButtonElement
 			).disabled,
 		).toBe(true);
+		for (const name of [
+			"Check in Ada Lovelace",
+			"Undo check-in for Sam Okoro",
+		]) {
+			expect(
+				(screen.getByRole("button", { name }) as HTMLButtonElement).disabled,
+			).toBe(true);
+		}
 	});
 
 	it("shows an error when the event cannot be loaded", async () => {
@@ -230,5 +249,73 @@ describe("event page attendees", () => {
 			"textContent",
 			"Event not found",
 		);
+	});
+
+	it("shows who is checked in, with the time", async () => {
+		renderPage();
+		await screen.findByText("Sam Okoro");
+		expect(screen.getByText("✓ 18:42")).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Check in Ada Lovelace" }),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Undo check-in for Sam Okoro" }),
+		).toBeTruthy();
+		expect(
+			screen.queryByRole("button", { name: "Check in Sam Okoro" }),
+		).toBeNull();
+	});
+
+	it("checks an attendee in and refreshes the list", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.checkIn.mockImplementation(() => reply({}));
+		api.list.mockImplementation(() =>
+			reply([{ ...ada, checkedInAt: "2026-12-10T19:05:00+00:00" }, sam]),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Check in Ada Lovelace" }),
+		);
+
+		expect(await screen.findByText("✓ 19:05")).toBeTruthy();
+		expect(api.checkIn).toHaveBeenCalledWith({
+			param: { eventId: "evt-1", registrationId: "K7Q2MX" },
+		});
+		expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
+			"2 checked in",
+		);
+	});
+
+	it("undoes a check-in", async () => {
+		renderPage();
+		await screen.findByText("Sam Okoro");
+		api.undo.mockImplementation(() => reply({}));
+		api.list.mockImplementation(() =>
+			reply([ada, { ...sam, checkedInAt: null }]),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Undo check-in for Sam Okoro" }),
+		);
+
+		expect(
+			await screen.findByRole("button", { name: "Check in Sam Okoro" }),
+		).toBeTruthy();
+		expect(api.undo).toHaveBeenCalledWith({
+			param: { eventId: "evt-1", registrationId: "P4W9TC" },
+		});
+	});
+
+	it("shows the server's message when a check-in is rejected", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.checkIn.mockImplementation(() =>
+			reply({ error: { message: "Attendee is already checked in" } }, false),
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Check in Ada Lovelace" }),
+		);
+		expect(
+			await screen.findByText("Attendee is already checked in"),
+		).toBeTruthy();
 	});
 });
