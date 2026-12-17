@@ -2,10 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router";
 import { client } from "../api";
 import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
+import { CompleteEvent } from "./CompleteEvent";
 
 type Event = {
 	name: string;
 	startsAt: string | null;
+	endsAt: string | null;
+	revenue: number | null;
 	timezone: string;
 	location: string;
 	status: "draft" | "upcoming" | "completed";
@@ -190,6 +193,14 @@ export function EventPage() {
 				<p className="text-muted">
 					{formatStart(event)} · {event.location}
 				</p>
+			)}
+
+			{event && (
+				<CompleteEvent
+					eventId={eventId}
+					event={event}
+					onChanged={(updated) => setEvent(updated as Event)}
+				/>
 			)}
 
 			<h2>

@@ -16,13 +16,19 @@ const api = vi.hoisted(() => ({
 	update: vi.fn(),
 	checkIn: vi.fn(),
 	undo: vi.fn(),
+	complete: vi.fn(),
+	patchEvent: vi.fn(),
 }));
 
 vi.mock("../api", () => ({
 	client: {
 		api: {
 			events: {
-				":id": { $get: api.getEvent },
+				":id": {
+					$get: api.getEvent,
+					$patch: api.patchEvent,
+					complete: { $post: api.complete },
+				},
 				":eventId": {
 					registrations: {
 						$get: api.list,
@@ -44,6 +50,8 @@ const reply = (body: unknown, ok = true) =>
 const event = {
 	name: "Spring Meetup",
 	startsAt: "2026-12-10T18:30:00+00:00",
+	endsAt: "2026-12-10T20:30:00+00:00",
+	revenue: null,
 	timezone: "Europe/London",
 	location: "Community Hall",
 	status: "upcoming",
@@ -317,5 +325,91 @@ describe("event page attendees", () => {
 		expect(
 			await screen.findByText("Attendee is already checked in"),
 		).toBeTruthy();
+	});
+
+	it("completes an ended event with its revenue and locks the list", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.complete.mockImplementation(() =>
+			reply({ ...event, status: "completed", revenue: 1250.5 }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Complete event" }));
+		fireEvent.change(screen.getByLabelText(/^Revenue/), {
+			target: { value: "1250.5" },
+		});
+		fireEvent.submit(screen.getByLabelText(/^Revenue/));
+
+		expect(await screen.findByText(/Revenue: 1250.50/)).toBeTruthy();
+		expect(api.complete).toHaveBeenCalledWith({
+			param: { id: "evt-1" },
+			json: { revenue: 1250.5 },
+		});
+		expect(
+			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+	});
+
+	it("cannot complete an event that has not ended", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({ ...event, endsAt: "2099-01-01T10:00:00+00:00" }),
+		);
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		expect(
+			(
+				screen.getByRole("button", {
+					name: "Complete event",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+	});
+
+	it("does not offer completion for a draft", async () => {
+		api.getEvent.mockImplementation(() => reply({ ...event, status: "draft" }));
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		expect(screen.queryByRole("button", { name: "Complete event" })).toBeNull();
+	});
+
+	it("shows the server's message when completing fails", async () => {
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		api.complete.mockImplementation(() =>
+			reply({ error: { message: "The event is already completed" } }, false),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Complete event" }));
+		fireEvent.change(screen.getByLabelText(/^Revenue/), {
+			target: { value: "0" },
+		});
+		fireEvent.submit(screen.getByLabelText(/^Revenue/));
+		expect(
+			await screen.findByText("The event is already completed"),
+		).toBeTruthy();
+	});
+
+	it("corrects the revenue of a completed event", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({ ...event, status: "completed", revenue: 100 }),
+		);
+		renderPage();
+		expect(await screen.findByText(/Revenue: 100.00/)).toBeTruthy();
+		api.patchEvent.mockImplementation(() =>
+			reply({ ...event, status: "completed", revenue: 120.25 }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Correct revenue" }));
+		expect((screen.getByLabelText(/^Revenue/) as HTMLInputElement).value).toBe(
+			"100.00",
+		);
+		fireEvent.change(screen.getByLabelText(/^Revenue/), {
+			target: { value: "120.25" },
+		});
+		fireEvent.submit(screen.getByLabelText(/^Revenue/));
+
+		expect(await screen.findByText(/Revenue: 120.25/)).toBeTruthy();
+		expect(api.patchEvent).toHaveBeenCalledWith({
+			param: { id: "evt-1" },
+			json: { revenue: 120.25 },
+		});
 	});
 });

@@ -2,8 +2,9 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { toChanges, toEvent, toRow } from "../events/mapping.js";
-import { checkUpdate } from "../events/rules.js";
+import { checkComplete, checkUpdate } from "../events/rules.js";
 import {
+	CompleteEventSchema,
 	CreateEventSchema,
 	ListEventsQuerySchema,
 	UpdateEventSchema,
@@ -62,6 +63,45 @@ export const eventsRoute = new Hono()
 		if (!data) return apiError(c, 404, "not_found", "Event not found");
 		return c.json(toEvent(data), 200);
 	})
+	// POST /api/events/:id/complete
+	.post(
+		"/:id/complete",
+		requireOrganizer,
+		validate("json", CompleteEventSchema),
+		async (c) => {
+			const id = z.uuid().safeParse(c.req.param("id"));
+			if (!id.success) return apiError(c, 404, "not_found", "Event not found");
+
+			const current = await c.var.db
+				.from("events")
+				.select("*")
+				.eq("id", id.data)
+				.maybeSingle();
+			if (current.error) {
+				throw new Error(`Reading event: ${current.error.message}`);
+			}
+			if (!current.data) {
+				return apiError(c, 404, "not_found", "Event not found");
+			}
+
+			const problem = checkComplete(current.data, new Date());
+			if (problem) return apiError(c, 409, "conflict", problem);
+
+			// The status filter makes a concurrent second completion match no row.
+			const { data, error } = await c.var.db
+				.from("events")
+				.update({ status: "completed", revenue: c.req.valid("json").revenue })
+				.eq("id", id.data)
+				.eq("status", "upcoming")
+				.select()
+				.maybeSingle();
+			if (error) throw new Error(`Completing event: ${error.message}`);
+			if (!data) {
+				return apiError(c, 409, "conflict", "The event is already completed");
+			}
+			return c.json(toEvent(data), 200);
+		},
+	)
 	// PATCH /api/events/:id
 	.patch(
 		"/:id",

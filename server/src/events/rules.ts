@@ -22,6 +22,10 @@ export function checkUpdate(
 		errors.status = "A completed event cannot be reopened here";
 	}
 
+	if (changes.revenue !== undefined && current.status !== "completed") {
+		errors.revenue = "Only a completed event has revenue";
+	}
+
 	if (publishing) {
 		if (!startsAt) errors.startsAt = "Required to publish";
 		if (!endsAt) errors.endsAt = "Required to publish";
@@ -39,4 +43,19 @@ export function checkUpdate(
 	}
 
 	return Object.keys(errors).length > 0 ? errors : null;
+}
+
+// Returns why an event cannot be completed now, or null if it can.
+export function checkComplete(
+	current: Tables<"events">,
+	now: Date,
+): string | null {
+	if (current.status === "completed") return "The event is already completed";
+	if (current.status === "draft")
+		return "Publish the event before completing it";
+	const end = current.ends_at ?? current.starts_at;
+	if (!end || Date.parse(end) > now.getTime()) {
+		return "The event has not ended yet";
+	}
+	return null;
 }
