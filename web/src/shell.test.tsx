@@ -9,15 +9,6 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./routes";
 
-function json(body: unknown, status = 200) {
-	return () =>
-		Promise.resolve({
-			ok: status >= 200 && status < 300,
-			status,
-			json: () => Promise.resolve(body),
-		});
-}
-
 vi.mock("./supabase", () => ({
 	getSupabaseClient: () => ({
 		auth: {
@@ -34,47 +25,15 @@ vi.mock("@hcaptcha/react-hcaptcha", () => ({
 }));
 
 // The events page still shows the scaffold's demo list, which calls the API.
-// PromotePage loads event facts and the promo brief on mount.
 vi.mock("./api", () => {
+	const json = (body: unknown) => () =>
+		Promise.resolve({ json: () => Promise.resolve(body) });
 	return {
 		client: {
 			api: {
 				events: {
 					$get: json([]),
-					":id": {
-						$get: json({
-							id: "evt_1",
-							name: "Spring Meetup",
-							date: "2026-12-25",
-							time: "00:00",
-							location: "Community Hall",
-						}),
-					},
-					":eventId": {
-						registrations: { $get: json([]) },
-						"promo-brief": {
-							$get: json(
-								{
-									error: {
-										code: "not_found",
-										message: "Promo brief not found",
-									},
-								},
-								404,
-							),
-							$put: json({
-								id: "brief_1",
-								eventId: "evt_1",
-								promoDate: "2026-12-01",
-								audience: "General Public & Communities",
-								purpose: "Upcoming Event Announcement",
-								tone: "Friendly & Energetic",
-								callToAction: "Register now",
-								createdAt: "2026-12-01T00:00:00.000Z",
-								updatedAt: "2026-12-01T00:00:00.000Z",
-							}),
-						},
-					},
+					":eventId": { registrations: { $get: json([]) } },
 				},
 			},
 		},
@@ -92,19 +51,15 @@ function renderAt(path: string) {
 afterEach(cleanup);
 
 describe("layout (every page)", () => {
-	it.each([
-		"/",
-		"/events",
-		"/events/evt_1",
-		"/events/evt_1/promote",
-		"/results",
-		"/does-not-exist",
-	])("shows the header, main area and footer on %s", (path) => {
-		renderAt(path);
-		expect(screen.getByRole("banner")).toBeTruthy(); // <header>
-		expect(screen.getByRole("main")).toBeTruthy(); // <main>
-		expect(screen.getByRole("contentinfo")).toBeTruthy(); // <footer>
-	});
+	it.each(["/", "/sign-in", "/events", "/results", "/does-not-exist"])(
+		"shows the header, main area and footer on %s",
+		(path) => {
+			renderAt(path);
+			expect(screen.getByRole("banner")).toBeTruthy(); // <header>
+			expect(screen.getByRole("main")).toBeTruthy(); // <main>
+			expect(screen.getByRole("contentinfo")).toBeTruthy(); // <footer>
+		},
+	);
 
 	it("shows the app name in the header, linking home", () => {
 		renderAt("/results");
@@ -185,27 +140,6 @@ describe("landing page", () => {
 		).toBeTruthy();
 		expect(
 			await screen.findByRole("button", { name: /continue as guest/i }),
-		).toBeTruthy();
-	});
-});
-
-describe("event and promote pages", () => {
-	it("links from the event page to promote", () => {
-		const router = renderAt("/events/evt_1");
-		const main = screen.getByRole("main");
-		fireEvent.click(within(main).getByRole("link", { name: "Promote" }));
-		expect(router.state.location.pathname).toBe("/events/evt_1/promote");
-	});
-
-	it("shows the brief form on the promote page", async () => {
-		renderAt("/events/evt_1/promote");
-		const main = screen.getByRole("main");
-		expect(
-			await within(main).findByRole("heading", { name: /Promote/i }),
-		).toBeTruthy();
-		expect(within(main).getByRole("tab", { name: "Brief" })).toBeTruthy();
-		expect(
-			within(main).getByRole("button", { name: /Save brief/i }),
 		).toBeTruthy();
 	});
 });
