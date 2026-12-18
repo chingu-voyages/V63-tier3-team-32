@@ -27,7 +27,7 @@ export function Landing() {
 					the day, then get your figures and an AI summary of the results.
 				</p>
 				<Link
-					to="/events"
+					to="/sign-in"
 					className="inline-block rounded bg-primary px-6 py-2 font-semibold text-primary-fg no-underline hover:opacity-90"
 				>
 					Try as guest

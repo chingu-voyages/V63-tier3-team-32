@@ -9,6 +9,21 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./routes";
 
+vi.mock("./supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: () =>
+				Promise.resolve({ data: { session: null }, error: null }),
+			signInAnonymously: () =>
+				Promise.resolve({ data: { session: null }, error: null }),
+		},
+	}),
+}));
+
+vi.mock("@hcaptcha/react-hcaptcha", () => ({
+	default: () => <div data-testid="hcaptcha-mock" />,
+}));
+
 // The events page still shows the scaffold's demo list, which calls the API.
 vi.mock("./api", () => {
 	const json = (body: unknown) => () =>
@@ -36,7 +51,7 @@ function renderAt(path: string) {
 afterEach(cleanup);
 
 describe("layout (every page)", () => {
-	it.each(["/", "/events", "/results", "/does-not-exist"])(
+	it.each(["/", "/sign-in", "/events", "/results", "/does-not-exist"])(
 		"shows the header, main area and footer on %s",
 		(path) => {
 			renderAt(path);
@@ -110,17 +125,22 @@ describe("landing page", () => {
 		expect(within(main).getAllByRole("heading", { level: 1 })).toHaveLength(1);
 	});
 
-	it('has a "Try as guest" link to the events page', () => {
+	it('has a "Try as guest" link to the sign-in page', () => {
 		renderAt("/");
 		const cta = screen.getByRole("link", { name: /try as guest/i });
-		expect(cta.getAttribute("href")).toBe("/events");
+		expect(cta.getAttribute("href")).toBe("/sign-in");
 	});
 
-	it('opens the events page from "Try as guest"', () => {
+	it('opens the sign-in page from "Try as guest"', async () => {
 		const router = renderAt("/");
 		fireEvent.click(screen.getByRole("link", { name: /try as guest/i }));
-		expect(router.state.location.pathname).toBe("/events");
-		expect(screen.getByRole("heading", { name: "My events" })).toBeTruthy();
+		expect(router.state.location.pathname).toBe("/sign-in");
+		expect(
+			await screen.findByRole("heading", { name: "Sign in" }),
+		).toBeTruthy();
+		expect(
+			await screen.findByRole("button", { name: /continue as guest/i }),
+		).toBeTruthy();
 	});
 });
 
