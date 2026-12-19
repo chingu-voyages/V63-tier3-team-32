@@ -305,6 +305,7 @@ export function PromotePage() {
 					<Dropdown
 						key={`tone-${formRevision}`}
 						label="Tone"
+						required
 						presets={PROMO_TONES}
 						otherOption={OTHER_OPTION}
 						initialValue={form.tone}

@@ -98,6 +98,9 @@ describe("event page attendees", () => {
 		expect(screen.getByText("unknown")).toBeTruthy();
 		expect(screen.getByRole("heading", { name: "Spring Meetup" })).toBeTruthy();
 		expect(
+			screen.getByRole("link", { name: "Promote" }).getAttribute("href"),
+		).toBe("/events/event-16fd2706-8baf-433b-82eb-8c7fada847da/promote");
+		expect(
 			screen.getByRole("heading", {
 				name: "Attendees (2) · 1 checked in",
 			}),

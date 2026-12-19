@@ -1,5 +1,5 @@
 import { client } from "../api";
-import { supabase } from "../supabase";
+import { getSupabaseClient } from "../supabase";
 import type { EventInformation, EventPromotionPreferenceForm } from "./types";
 
 type ApiErrorResponse = {
@@ -7,7 +7,7 @@ type ApiErrorResponse = {
 };
 
 async function organizerAuthHeaders(): Promise<Record<string, string>> {
-	const { data } = await supabase.auth.getSession();
+	const { data } = await getSupabaseClient().auth.getSession();
 	const accessToken = data.session?.access_token;
 	if (!accessToken) return {};
 	return { Authorization: `Bearer ${accessToken}` };
@@ -31,6 +31,49 @@ const missingEventInformation: EventInformation = {
 	registrationLink: null,
 };
 
+type EventRecord = {
+	name?: string;
+	startsAt?: string | null;
+	timezone?: string | null;
+	location?: string | null;
+	registrationLink?: string | null;
+};
+
+function formatStartsAt(
+	startsAt: string,
+	timeZone: string,
+	options: Intl.DateTimeFormatOptions,
+): string | null {
+	if (Number.isNaN(Date.parse(startsAt))) return null;
+	try {
+		return new Intl.DateTimeFormat("en-GB", { ...options, timeZone }).format(
+			new Date(startsAt),
+		);
+	} catch {
+		return null;
+	}
+}
+
+/** Maps GET /api/events/:id (startsAt + timezone) into the Event facts strings. */
+export function toEventInformation(record: EventRecord): EventInformation {
+	const timeZone = record.timezone || "UTC";
+	const startsAt = record.startsAt;
+	const date = startsAt
+		? (formatStartsAt(startsAt, timeZone, { dateStyle: "full" }) ?? "—")
+		: "—";
+	const time = startsAt
+		? (formatStartsAt(startsAt, timeZone, { timeStyle: "short" }) ?? "—")
+		: "—";
+
+	return {
+		name: record.name ?? "Event",
+		date,
+		time,
+		location: record.location ?? "—",
+		registrationLink: record.registrationLink ?? null,
+	};
+}
+
 export async function fetchEventInformation(
 	eventId: string,
 ): Promise<EventInformation> {
@@ -39,25 +82,7 @@ export async function fetchEventInformation(
 	});
 	if (!eventResponse.ok) return missingEventInformation;
 
-	const loadedEventRecord = (await eventResponse.json()) as {
-		name?: string;
-		date?: string;
-		time?: string;
-		location?: string;
-		registrationLink?: string | null;
-		registration_link?: string | null;
-	};
-
-	return {
-		name: loadedEventRecord.name ?? "Event",
-		date: loadedEventRecord.date ?? "—",
-		time: loadedEventRecord.time ?? "—",
-		location: loadedEventRecord.location ?? "—",
-		registrationLink:
-			loadedEventRecord.registrationLink ??
-			loadedEventRecord.registration_link ??
-			null,
-	};
+	return toEventInformation((await eventResponse.json()) as EventRecord);
 }
 
 export type FetchPreferencesResult =
