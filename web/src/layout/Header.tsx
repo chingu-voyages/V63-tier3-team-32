@@ -18,6 +18,11 @@ export function Header() {
 							</NavLink>
 						</li>
 						<li>
+							<NavLink to="/events" className={navLinkClass}>
+								Events
+							</NavLink>
+						</li>
+						<li>
 							<NavLink to="/results" className={navLinkClass}>
 								Results
 							</NavLink>
