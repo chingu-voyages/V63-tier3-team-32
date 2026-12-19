@@ -39,7 +39,7 @@ const defaultPreferences = {
 
 async function renderPage() {
 	const router = createMemoryRouter(routes, {
-		initialEntries: ["/events/evt-1/promote"],
+		initialEntries: ["/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote"],
 	});
 	render(<RouterProvider router={router} />);
 	expect(
@@ -122,7 +122,7 @@ describe("promote page custom fields", () => {
 			expect(promoApi.savePreferences).toHaveBeenCalled();
 		});
 		expect(promoApi.savePreferences).toHaveBeenCalledWith(
-			"evt-1",
+			"16fd2706-8baf-433b-82eb-8c7fada847da",
 			expect.objectContaining({
 				audience: "Local volunteers",
 				purpose: "Recruit door staff",

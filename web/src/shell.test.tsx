@@ -64,7 +64,7 @@ vi.mock("./api", () => {
 					$get: json([]),
 					":id": {
 						$get: json({
-							id: "evt_1",
+							id: "16fd2706-8baf-433b-82eb-8c7fada847da",
 							name: "Spring Meetup",
 							startsAt: "2026-12-10T18:30:00+00:00",
 							endsAt: "2026-12-10T20:30:00+00:00",
@@ -96,8 +96,8 @@ describe("layout (every page)", () => {
 		"/",
 		"/sign-in",
 		"/events",
-		"/events/evt_1",
-		"/events/evt_1/promote",
+		"/events/16fd2706-8baf-433b-82eb-8c7fada847da",
+		"/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote",
 		"/results",
 		"/does-not-exist",
 	])("shows the header, main area and footer on %s", (path) => {
@@ -192,14 +192,16 @@ describe("landing page", () => {
 
 describe("event and promote pages", () => {
 	it("links from the event page to promote", async () => {
-		const router = renderAt("/events/evt_1");
+		const router = renderAt("/events/16fd2706-8baf-433b-82eb-8c7fada847da");
 		const main = screen.getByRole("main");
 		fireEvent.click(await within(main).findByRole("link", { name: "Promote" }));
-		expect(router.state.location.pathname).toBe("/events/evt_1/promote");
+		expect(router.state.location.pathname).toBe(
+			"/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote",
+		);
 	});
 
 	it("shows the brief form on the promote page", async () => {
-		renderAt("/events/evt_1/promote");
+		renderAt("/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote");
 		const main = screen.getByRole("main");
 		expect(
 			await within(main).findByRole("heading", { name: /Promote/i }),

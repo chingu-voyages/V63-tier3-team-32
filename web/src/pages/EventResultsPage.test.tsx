@@ -36,7 +36,7 @@ const figures = {
 
 function renderPage() {
 	const router = createMemoryRouter(routes, {
-		initialEntries: ["/events/evt-1/results"],
+		initialEntries: ["/events/16fd2706-8baf-433b-82eb-8c7fada847da/results"],
 	});
 	render(<RouterProvider router={router} />);
 }
