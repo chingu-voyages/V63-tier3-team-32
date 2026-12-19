@@ -74,7 +74,7 @@ const sam = {
 
 function renderPage() {
 	const router = createMemoryRouter(routes, {
-		initialEntries: ["/events/evt-1"],
+		initialEntries: ["/events/16fd2706-8baf-433b-82eb-8c7fada847da"],
 	});
 	render(<RouterProvider router={router} />);
 }
@@ -98,6 +98,9 @@ describe("event page attendees", () => {
 		expect(screen.getByText("unknown")).toBeTruthy();
 		expect(screen.getByRole("heading", { name: "Spring Meetup" })).toBeTruthy();
 		expect(
+			screen.getByRole("link", { name: "Promote" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote");
+		expect(
 			screen.getByRole("heading", {
 				name: "Attendees (2) · 1 checked in",
 			}),
@@ -120,7 +123,7 @@ describe("event page attendees", () => {
 		await waitFor(() => expect(screen.queryByText("Ada Lovelace")).toBeNull());
 		expect(screen.getByText("Sam Okoro")).toBeTruthy();
 		expect(api.list).toHaveBeenLastCalledWith({
-			param: { eventId: "evt-1" },
+			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			query: { name: "okoro" },
 		});
 	});
@@ -137,7 +140,7 @@ describe("event page attendees", () => {
 		await waitFor(() => expect(screen.queryByText("Sam Okoro")).toBeNull());
 		expect(screen.getByText("Ada Lovelace")).toBeTruthy();
 		expect(api.list).toHaveBeenCalledWith({
-			param: { eventId: "evt-1" },
+			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			query: { registrationId: "k7q2mx" },
 		});
 	});
@@ -170,7 +173,7 @@ describe("event page attendees", () => {
 
 		expect(await screen.findByText("Lee Chen")).toBeTruthy();
 		expect(api.create).toHaveBeenCalledWith({
-			param: { eventId: "evt-1" },
+			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			json: { name: "Lee Chen", email: undefined, source: "social" },
 		});
 		expect(screen.queryByRole("button", { name: "Add attendee" })).toBeNull();
@@ -215,7 +218,10 @@ describe("event page attendees", () => {
 
 		expect(await screen.findByText("Ada King")).toBeTruthy();
 		expect(api.update).toHaveBeenCalledWith({
-			param: { eventId: "evt-1", registrationId: "K7Q2MX" },
+			param: {
+				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+				registrationId: "K7Q2MX",
+			},
 			json: { name: "Ada King", email: null, source: null },
 		});
 	});
@@ -287,7 +293,10 @@ describe("event page attendees", () => {
 
 		expect(await screen.findByText("✓ 19:05")).toBeTruthy();
 		expect(api.checkIn).toHaveBeenCalledWith({
-			param: { eventId: "evt-1", registrationId: "K7Q2MX" },
+			param: {
+				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+				registrationId: "K7Q2MX",
+			},
 		});
 		expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
 			"2 checked in",
@@ -309,7 +318,10 @@ describe("event page attendees", () => {
 			await screen.findByRole("button", { name: "Check in Sam Okoro" }),
 		).toBeTruthy();
 		expect(api.undo).toHaveBeenCalledWith({
-			param: { eventId: "evt-1", registrationId: "P4W9TC" },
+			param: {
+				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+				registrationId: "P4W9TC",
+			},
 		});
 	});
 
@@ -341,7 +353,7 @@ describe("event page attendees", () => {
 
 		expect(await screen.findByText(/Revenue: 1250.50/)).toBeTruthy();
 		expect(api.complete).toHaveBeenCalledWith({
-			param: { id: "evt-1" },
+			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			json: { revenue: 1250.5 },
 		});
 		expect(
@@ -408,7 +420,7 @@ describe("event page attendees", () => {
 
 		expect(await screen.findByText(/Revenue: 120.25/)).toBeTruthy();
 		expect(api.patchEvent).toHaveBeenCalledWith({
-			param: { id: "evt-1" },
+			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			json: { revenue: 120.25 },
 		});
 	});

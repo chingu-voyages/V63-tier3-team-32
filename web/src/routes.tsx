@@ -5,6 +5,7 @@ import { EventResultsPage } from "./pages/EventResultsPage";
 import { EventsPage } from "./pages/EventsPage";
 import { Landing } from "./pages/Landing";
 import { NotFound } from "./pages/NotFound";
+import { PromotePage } from "./pages/PromotePage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { SignInPage } from "./pages/SignInPage";
 
@@ -17,6 +18,7 @@ export const routes: RouteObject[] = [
 			{ path: "sign-in", element: <SignInPage /> },
 			{ path: "events", element: <EventsPage /> },
 			{ path: "events/:eventId", element: <EventPage /> },
+			{ path: "events/:eventId/promote", element: <PromotePage /> },
 			{ path: "events/:eventId/results", element: <EventResultsPage /> },
 			{ path: "results", element: <ResultsPage /> },
 			{ path: "*", element: <NotFound /> },
