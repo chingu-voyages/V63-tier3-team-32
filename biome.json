@@ -8,7 +8,8 @@
 			"!**/node_modules",
 			"!**/dist",
 			"!pnpm-lock.yaml",
-			"!packages/db-types/src/database.types.ts"
+			"!packages/db-types/src/database.types.ts",
+			"!.cursor/*"
 		]
 	},
 	"formatter": { "enabled": true, "indentStyle": "tab" },
