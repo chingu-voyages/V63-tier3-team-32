@@ -16,6 +16,16 @@ vi.mock("../api", () => ({
 	client: { api: { events: { $get: api.list } } },
 }));
 
+vi.mock("../supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: async () => ({
+				data: { session: { access_token: "test-token" } },
+			}),
+		},
+	}),
+}));
+
 const reply = (body: unknown, ok = true) =>
 	Promise.resolve({ ok, json: () => Promise.resolve(body) });
 
@@ -67,7 +77,10 @@ describe("events page", () => {
 		expect(items[0]?.textContent).toContain("upcoming");
 		expect(items[1]?.textContent).toContain("No date yet");
 		expect(items[1]?.textContent).toContain("draft");
-		expect(api.list).toHaveBeenCalledWith({ query: {} });
+		expect(api.list).toHaveBeenCalledWith(
+			{ query: {} },
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("opens an event", async () => {
@@ -95,7 +108,10 @@ describe("events page", () => {
 			expect(screen.queryByText("Community Tech Meetup")).toBeNull(),
 		);
 		expect(screen.getByText("Book club launch")).toBeTruthy();
-		expect(api.list).toHaveBeenLastCalledWith({ query: { status: "draft" } });
+		expect(api.list).toHaveBeenLastCalledWith(
+			{ query: { status: "draft" } },
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 		expect(
 			screen
 				.getByRole("button", { name: "Drafts" })

@@ -40,3 +40,21 @@ export const CreatePromoBriefSchema = z.strictObject({
 });
 
 export type CreatePromoBrief = z.infer<typeof CreatePromoBriefSchema>;
+
+const draftText = z.string().trim().min(1);
+
+export const PromoDraftOutputSchema = z.object({
+	emailSubject: draftText,
+	emailBody: draftText,
+	socialCaption: draftText,
+});
+
+export type PromoDraftOutput = z.infer<typeof PromoDraftOutputSchema>;
+
+// Used when generation runs without a saved brief. promoDate is set in mapping.
+export const DEFAULT_PROMO_PREFERENCES = {
+	audience: "General Public & Communities",
+	purpose: "Upcoming Event Announcement",
+	tone: "Friendly & Energetic",
+	callToAction: "Register for this event",
+} as const;

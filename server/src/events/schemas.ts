@@ -45,14 +45,12 @@ export const END_BEFORE_START = "Must be after the start";
 export const CreateEventSchema = z
 	.strictObject({
 		...fields,
-		endsAt: fields.endsAt.optional(),
 		description: fields.description.optional(),
 		category: fields.category.default("others"),
 		format: fields.format.default("in_person"),
 		ticketPrice: fields.ticketPrice.default(0),
-		registrationLink: fields.registrationLink.optional(),
 	})
-	.refine((e) => !e.endsAt || endsAfterStart(e.startsAt, e.endsAt), {
+	.refine((e) => endsAfterStart(e.startsAt, e.endsAt), {
 		path: ["endsAt"],
 		message: END_BEFORE_START,
 	});

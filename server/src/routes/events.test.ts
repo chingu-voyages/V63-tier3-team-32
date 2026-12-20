@@ -16,9 +16,11 @@ async function signInGuest() {
 const minimal = {
 	name: "Spring Meetup",
 	startsAt: "2026-12-10T18:30:00+00:00",
+	endsAt: "2026-12-10T20:30:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 80,
 	timezone: "Europe/London",
+	registrationLink: "https://example.com/register",
 };
 
 const full = {
@@ -109,9 +111,7 @@ describe("POST /api/events", () => {
 			category: "others",
 			format: "in_person",
 			ticketPrice: 0,
-			endsAt: null,
 			description: null,
-			registrationLink: null,
 			revenue: null,
 		});
 		expect(body).not.toHaveProperty("organizer_id");
@@ -358,6 +358,7 @@ describe("PATCH /api/events/:id", () => {
 
 	it("publishes with the end sent in the same request", async () => {
 		const id = await createId(organizer, minimal);
+		await patch(organizer, id, { endsAt: null });
 		const res = await patch(organizer, id, {
 			status: "upcoming",
 			endsAt: full.endsAt,
@@ -367,6 +368,7 @@ describe("PATCH /api/events/:id", () => {
 
 	it("will not publish without an end", async () => {
 		const id = await createId(organizer, minimal);
+		await patch(organizer, id, { endsAt: null });
 		await expectFieldError(
 			await patch(organizer, id, { status: "upcoming" }),
 			"endsAt",

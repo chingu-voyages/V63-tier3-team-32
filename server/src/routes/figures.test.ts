@@ -24,6 +24,7 @@ const event = {
 	location: "Community Hall",
 	targetAttendance: 10,
 	timezone: "Europe/London",
+	registrationLink: "https://example.com/register",
 };
 
 function client(key: string) {

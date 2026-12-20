@@ -12,8 +12,17 @@ export type EventInformation = {
 	name: string;
 	date: string;
 	time: string;
+	startsAt: string | null;
+	endsAt: string | null;
+	endTime: string;
 	location: string;
 	registrationLink: string | null;
+};
+
+export type PromoDraft = {
+	emailSubject: string;
+	emailBody: string;
+	socialCaption: string;
 };
 
 // UI presets for the promo brief form. API fields stay free-text strings.

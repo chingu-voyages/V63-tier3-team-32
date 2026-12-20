@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import {
 	fetchEventInformation,
 	fetchPreferences,
+	generatePromotion,
 	savePreferences,
 } from "../promo/api";
 import { Dropdown } from "../promo/Dropdown";
@@ -16,10 +17,29 @@ import {
 	PROMO_AUDIENCES,
 	PROMO_PURPOSES,
 	PROMO_TONES,
+	type PromoDraft,
 } from "../promo/types";
 
 type Tab = "brief" | "promotions";
 type LoadStatus = "loading" | "ready" | "error";
+
+const FACT_LABELS = {
+	startsAt: "start time",
+	endsAt: "end time",
+	registrationLink: "registration link",
+} as const;
+
+function missingGenerateFacts(info: EventInformation | null): string[] {
+	const missing: string[] = [];
+	if (!info?.startsAt) missing.push(FACT_LABELS.startsAt);
+	if (!info?.endsAt) missing.push(FACT_LABELS.endsAt);
+	if (!info?.registrationLink) missing.push(FACT_LABELS.registrationLink);
+	return missing;
+}
+
+function missingFactsMessage(labels: string[]) {
+	return `Missing: ${labels.join(", ")}. Add them before generating.`;
+}
 
 const defaultForm = (): EventPromotionPreferenceForm => ({
 	promoDate: new Date().toISOString().slice(0, 10),
@@ -124,6 +144,11 @@ export function PromotePage() {
 	>("idle");
 	const [saveMessage, setSaveMessage] = useState<string | null>(null);
 	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+	const [generateState, setGenerateState] = useState<
+		"idle" | "generating" | "error"
+	>("idle");
+	const [generateMessage, setGenerateMessage] = useState<string | null>(null);
+	const [draft, setDraft] = useState<PromoDraft | null>(null);
 
 	function applyEventPromotionPreferencesToForm(
 		preferences: EventPromotionPreferenceForm,
@@ -138,9 +163,8 @@ export function PromotePage() {
 		}
 	}, [loadedPreferences]);
 
-	async function onSave(e: React.FormEvent) {
-		e.preventDefault();
-		if (!eventId) return;
+	async function persistBrief(): Promise<boolean> {
+		if (!eventId) return false;
 
 		const body: EventPromotionPreferenceForm = {
 			promoDate: form.promoDate,
@@ -160,7 +184,7 @@ export function PromotePage() {
 			setFieldErrors(formErrors);
 			setSaveState("error");
 			setSaveMessage("Fix the highlighted fields.");
-			return;
+			return false;
 		}
 
 		setFieldErrors({});
@@ -173,32 +197,94 @@ export function PromotePage() {
 			if (saveResult.status === "unauthorized") {
 				setSaveState("error");
 				setSaveMessage("Sign in required to save a promo brief.");
-				return;
+				return false;
 			}
 
 			if (saveResult.status === "invalid") {
 				setFieldErrors(saveResult.fields);
 				setSaveState("error");
 				setSaveMessage(saveResult.message);
-				return;
+				return false;
 			}
 
 			if (saveResult.status === "error") {
 				setSaveState("error");
 				setSaveMessage(saveResult.message);
-				return;
+				return false;
 			}
 
 			applyEventPromotionPreferencesToForm(saveResult.preferences);
 			setSaveState("saved");
 			setSaveMessage("Brief saved.");
+			return true;
 		} catch {
 			setSaveState("error");
 			setSaveMessage("Could not save the promo brief.");
+			return false;
 		}
 	}
 
+	async function onSave(e: React.FormEvent) {
+		e.preventDefault();
+		await persistBrief();
+	}
+
 	const eventDisplayName = eventInformation?.name ?? "Event";
+	const missingFacts = missingGenerateFacts(eventInformation);
+	const generateBlocked =
+		loadStatus !== "ready" ||
+		missingFacts.length > 0 ||
+		generateState === "generating" ||
+		saveState === "saving";
+
+	async function onGenerate() {
+		if (!eventId || generateBlocked) return;
+
+		setGenerateState("generating");
+		setGenerateMessage(null);
+		setDraft(null);
+
+		try {
+			const saved = await persistBrief();
+			if (!saved) {
+				setGenerateState("error");
+				setGenerateMessage("Save the brief before generating.");
+				return;
+			}
+
+			const result = await generatePromotion(eventId);
+
+			if (result.status === "unauthorized") {
+				setGenerateState("error");
+				setGenerateMessage("Sign in required to generate a promotion draft.");
+				return;
+			}
+
+			if (result.status === "missing") {
+				setGenerateState("error");
+				const labels = Object.keys(result.fields).map(
+					(field) => FACT_LABELS[field as keyof typeof FACT_LABELS] ?? field,
+				);
+				setGenerateMessage(
+					labels.length > 0 ? missingFactsMessage(labels) : result.message,
+				);
+				return;
+			}
+
+			if (result.status === "error") {
+				setGenerateState("error");
+				setGenerateMessage(result.message);
+				return;
+			}
+
+			setDraft(result.draft);
+			setGenerateState("idle");
+			setTab("promotions");
+		} catch {
+			setGenerateState("error");
+			setGenerateMessage("Could not generate the promotion draft. Retry.");
+		}
+	}
 
 	return (
 		<section>
@@ -362,20 +448,45 @@ export function PromotePage() {
 					<div className="flex flex-wrap items-center gap-3">
 						<button
 							type="submit"
-							disabled={saveState === "saving"}
+							disabled={
+								saveState === "saving" || generateState === "generating"
+							}
 							className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
 						>
 							{saveState === "saving" ? "Saving…" : "Save brief"}
 						</button>
 						<button
 							type="button"
-							disabled
-							title="Coming in US-09"
-							className="rounded border border-line px-4 py-2 text-muted"
+							disabled={generateBlocked}
+							onClick={() => void onGenerate()}
+							className="rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 						>
-							Generate
+							{generateState === "generating" ? "Generating…" : "Generate"}
 						</button>
 					</div>
+					{missingFacts.length > 0 && loadStatus === "ready" && (
+						<p className="mb-0 mt-3 text-accent" role="status">
+							{missingFactsMessage(missingFacts)}{" "}
+							<Link to={`/events/${eventId}`}>Update the event</Link>
+						</p>
+					)}
+					{generateState === "generating" && (
+						<p className="mb-0 mt-3 text-muted" role="status">
+							Generating promotion draft…
+						</p>
+					)}
+					{generateMessage && generateState === "error" && (
+						<p className="mb-0 mt-3 text-accent" role="status">
+							{generateMessage}{" "}
+							<button
+								type="button"
+								onClick={() => void onGenerate()}
+								className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
+							>
+								Retry
+							</button>
+						</p>
+					)}
 					{saveMessage && (
 						<p
 							className={`mb-0 mt-3 ${
@@ -414,6 +525,12 @@ export function PromotePage() {
 							</dd>
 						</div>
 						<div>
+							<dt className="text-sm text-muted">End time</dt>
+							<dd className="m-0 font-medium">
+								{eventInformation?.endTime ?? "—"}
+							</dd>
+						</div>
+						<div>
 							<dt className="text-sm text-muted">Location</dt>
 							<dd className="m-0 font-medium">
 								{eventInformation?.location ?? "—"}
@@ -437,10 +554,27 @@ export function PromotePage() {
 				className="rounded border border-line bg-surface p-4"
 			>
 				<h2 className="mt-0">Promotions</h2>
-				<p className="mb-0 text-muted">
-					Generated email subject, body, and social caption will appear here
-					(US-09). Save a brief first, then generate from this screen.
-				</p>
+				{draft ? (
+					<dl className="m-0 grid gap-4">
+						<div>
+							<dt className="text-sm text-muted">Email subject</dt>
+							<dd className="m-0 font-medium">{draft.emailSubject}</dd>
+						</div>
+						<div>
+							<dt className="text-sm text-muted">Email body</dt>
+							<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
+						</div>
+						<div>
+							<dt className="text-sm text-muted">Social caption</dt>
+							<dd className="m-0 whitespace-pre-wrap">{draft.socialCaption}</dd>
+						</div>
+					</dl>
+				) : (
+					<p className="mb-0 text-muted">
+						Generated email subject, body, and social caption will appear here.
+						Save a brief first, then generate from this screen.
+					</p>
+				)}
 			</div>
 		</section>
 	);
