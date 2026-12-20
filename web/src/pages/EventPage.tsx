@@ -196,6 +196,12 @@ export function EventPage() {
 			)}
 
 			{event && (
+				<p>
+					<Link to={`/events/${eventId}/promote`}>Promote</Link>
+				</p>
+			)}
+
+			{event && (
 				<CompleteEvent
 					eventId={eventId}
 					event={event}

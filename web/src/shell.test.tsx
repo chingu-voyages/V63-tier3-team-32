@@ -9,15 +9,71 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./routes";
 
+vi.mock("./supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: () =>
+				Promise.resolve({ data: { session: null }, error: null }),
+			signInAnonymously: () =>
+				Promise.resolve({ data: { session: null }, error: null }),
+		},
+	}),
+}));
+
+vi.mock("@hcaptcha/react-hcaptcha", () => ({
+	default: () => <div data-testid="hcaptcha-mock" />,
+}));
+
+vi.mock("./promo/api", () => ({
+	fetchEventInformation: () =>
+		Promise.resolve({
+			name: "Spring Meetup",
+			date: "2026-12-25",
+			time: "00:00",
+			location: "Community Hall",
+			registrationLink: null,
+		}),
+	fetchPreferences: () => Promise.resolve({ status: "none" }),
+	savePreferences: () =>
+		Promise.resolve({
+			status: "saved",
+			preferences: {
+				promoDate: "2026-12-01",
+				audience: "General Public & Communities",
+				purpose: "Upcoming Event Announcement",
+				tone: "Friendly & Energetic",
+				callToAction: "Register now",
+			},
+		}),
+}));
+
 // The events page still shows the scaffold's demo list, which calls the API.
 vi.mock("./api", () => {
-	const json = (body: unknown) => () =>
-		Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+	const json =
+		(body: unknown, status = 200) =>
+		() =>
+			Promise.resolve({
+				ok: status >= 200 && status < 300,
+				status,
+				json: () => Promise.resolve(body),
+			});
 	return {
 		client: {
 			api: {
 				events: {
 					$get: json([]),
+					":id": {
+						$get: json({
+							id: "16fd2706-8baf-433b-82eb-8c7fada847da",
+							name: "Spring Meetup",
+							startsAt: "2026-12-10T18:30:00+00:00",
+							endsAt: "2026-12-10T20:30:00+00:00",
+							revenue: null,
+							timezone: "Europe/London",
+							location: "Community Hall",
+							status: "upcoming",
+						}),
+					},
 					":eventId": { registrations: { $get: json([]) } },
 				},
 			},
@@ -36,15 +92,20 @@ function renderAt(path: string) {
 afterEach(cleanup);
 
 describe("layout (every page)", () => {
-	it.each(["/", "/events", "/results", "/does-not-exist"])(
-		"shows the header, main area and footer on %s",
-		(path) => {
-			renderAt(path);
-			expect(screen.getByRole("banner")).toBeTruthy(); // <header>
-			expect(screen.getByRole("main")).toBeTruthy(); // <main>
-			expect(screen.getByRole("contentinfo")).toBeTruthy(); // <footer>
-		},
-	);
+	it.each([
+		"/",
+		"/sign-in",
+		"/events",
+		"/events/16fd2706-8baf-433b-82eb-8c7fada847da",
+		"/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote",
+		"/results",
+		"/does-not-exist",
+	])("shows the header, main area and footer on %s", (path) => {
+		renderAt(path);
+		expect(screen.getByRole("banner")).toBeTruthy(); // <header>
+		expect(screen.getByRole("main")).toBeTruthy(); // <main>
+		expect(screen.getByRole("contentinfo")).toBeTruthy(); // <footer>
+	});
 
 	it("shows the app name in the header, linking home", () => {
 		renderAt("/results");
@@ -110,17 +171,45 @@ describe("landing page", () => {
 		expect(within(main).getAllByRole("heading", { level: 1 })).toHaveLength(1);
 	});
 
-	it('has a "Try as guest" link to the events page', () => {
+	it('has a "Try as guest" link to the sign-in page', () => {
 		renderAt("/");
 		const cta = screen.getByRole("link", { name: /try as guest/i });
-		expect(cta.getAttribute("href")).toBe("/events");
+		expect(cta.getAttribute("href")).toBe("/sign-in");
 	});
 
-	it('opens the events page from "Try as guest"', () => {
+	it('opens the sign-in page from "Try as guest"', async () => {
 		const router = renderAt("/");
 		fireEvent.click(screen.getByRole("link", { name: /try as guest/i }));
-		expect(router.state.location.pathname).toBe("/events");
-		expect(screen.getByRole("heading", { name: "My events" })).toBeTruthy();
+		expect(router.state.location.pathname).toBe("/sign-in");
+		expect(
+			await screen.findByRole("heading", { name: "Sign in" }),
+		).toBeTruthy();
+		expect(
+			await screen.findByRole("button", { name: /continue as guest/i }),
+		).toBeTruthy();
+	});
+});
+
+describe("event and promote pages", () => {
+	it("links from the event page to promote", async () => {
+		const router = renderAt("/events/16fd2706-8baf-433b-82eb-8c7fada847da");
+		const main = screen.getByRole("main");
+		fireEvent.click(await within(main).findByRole("link", { name: "Promote" }));
+		expect(router.state.location.pathname).toBe(
+			"/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote",
+		);
+	});
+
+	it("shows the brief form on the promote page", async () => {
+		renderAt("/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote");
+		const main = screen.getByRole("main");
+		expect(
+			await within(main).findByRole("heading", { name: /Promote/i }),
+		).toBeTruthy();
+		expect(within(main).getByRole("tab", { name: "Brief" })).toBeTruthy();
+		expect(
+			within(main).getByRole("button", { name: /Save brief/i }),
+		).toBeTruthy();
 	});
 });
 
