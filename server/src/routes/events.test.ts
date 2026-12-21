@@ -47,6 +47,42 @@ function create(token: string, body: unknown) {
 
 async function createId(token: string, body: unknown) {
 	const res = await create(token, body);
+	const payload =
+		body && typeof body === "object"
+			? (body as { startsAt?: string; endsAt?: string; timezone?: string })
+			: {};
+	const responseBody = await res
+		.clone()
+		.json()
+		.catch(() => null);
+	// #region agent log
+	fetch("http://127.0.0.1:7410/ingest/ad529bd7-b5dd-4284-bfa2-68e8802da653", {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			"X-Debug-Session-Id": "696683",
+		},
+		body: JSON.stringify({
+			sessionId: "696683",
+			runId: "pre-fix",
+			hypothesisId: "A-E",
+			location: "events.test.ts:createId",
+			message: "POST /api/events createId result",
+			data: {
+				status: res.status,
+				startsAt: payload.startsAt ?? null,
+				endsAt: payload.endsAt ?? null,
+				endAfterStart:
+					payload.startsAt && payload.endsAt
+						? Date.parse(payload.endsAt) > Date.parse(payload.startsAt)
+						: null,
+				timezone: payload.timezone ?? null,
+				error: responseBody,
+			},
+			timestamp: Date.now(),
+		}),
+	}).catch(() => {});
+	// #endregion
 	expect(res.status).toBe(201);
 	return ((await res.json()) as { id: string }).id;
 }
