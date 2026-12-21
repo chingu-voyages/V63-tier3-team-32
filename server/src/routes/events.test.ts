@@ -235,10 +235,12 @@ describe("reading events", () => {
 		later = await createId(owner, {
 			...minimal,
 			startsAt: "2027-02-01T10:00:00+00:00",
+			endsAt: "2027-02-01T12:00:00+00:00",
 		});
 		sooner = await createId(owner, {
 			...minimal,
 			startsAt: "2027-01-01T10:00:00+00:00",
+			endsAt: "2027-01-01T12:00:00+00:00",
 		});
 	});
 
