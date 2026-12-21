@@ -20,14 +20,28 @@ import {
 } from "./generate.js";
 import { getEventPromotionDetails } from "./mapping.js";
 import {
-	buildPromoDraftUserPrompt,
+	buildUserPrompt,
+	formatLocalDateTime,
 	PROMO_DRAFT_SYSTEM_PROMPT,
 } from "./prompt.js";
 
+const START = formatLocalDateTime("2026-04-10T18:00:00+00:00", "Europe/London");
+const END = formatLocalDateTime("2026-04-10T20:00:00+00:00", "Europe/London");
+
+if (!START || !END) {
+	throw new Error("Fixture dates must localize");
+}
+
 const VALID_DRAFT = {
-	emailSubject: "Join Spring Meetup",
-	emailBody: "Come to Community Hall and register.",
-	socialCaption: "Spring Meetup is coming.",
+	emailSubject: `Join Spring Meetup on ${START.date}`,
+	emailBody: `Come to Community Hall on ${START.date} from ${START.time} to ${END.time}. Register at https://example.com/register.`,
+	socialCaption: `Spring Meetup ${END.date} ${START.time} ${END.time} at Community Hall. https://example.com/register`,
+};
+
+const DRAFT_WITHOUT_LINK = {
+	emailSubject: `Join Spring Meetup on ${START.date}`,
+	emailBody: `Come to Community Hall on ${START.date} from ${START.time} to ${END.time}.`,
+	socialCaption: `Spring Meetup ${END.date} ${START.time} ${END.time} at Community Hall.`,
 };
 
 const VALID_JSON = JSON.stringify(VALID_DRAFT);
@@ -113,7 +127,7 @@ describe("generatePromoDraft", () => {
 
 		expect(mockedGetModelResponse).toHaveBeenCalledTimes(1);
 		expect(mockedGetModelResponse).toHaveBeenCalledWith({
-			userInput: buildPromoDraftUserPrompt(input),
+			userInput: buildUserPrompt(input),
 			systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
 		});
 	});
@@ -176,6 +190,28 @@ describe("generatePromoDraft", () => {
 			PromoGenerationError,
 		);
 	});
+
+	it("throws PromoGenerationError when the draft omits the registration link", async () => {
+		getModelResponse.mockResolvedValueOnce({
+			modelOutput: JSON.stringify(DRAFT_WITHOUT_LINK),
+			incompleteDetails: null,
+		});
+
+		await expect(generatePromoDraft(generationInput())).rejects.toBeInstanceOf(
+			PromoGenerationError,
+		);
+	});
+
+	it("accepts a draft that includes location, link, and formatted date and time", async () => {
+		getModelResponse.mockResolvedValueOnce({
+			modelOutput: VALID_JSON,
+			incompleteDetails: null,
+		});
+
+		await expect(generatePromoDraft(generationInput())).resolves.toEqual(
+			VALID_DRAFT,
+		);
+	});
 });
 
 describe("generatePromoDraftForEvent", () => {
@@ -222,9 +258,6 @@ describe("generatePromoDraftForEvent", () => {
 		expect(userInput).toContain(`Tone: ${DEFAULT_PROMO_PREFERENCES.tone}`);
 		expect(userInput).toContain(
 			`Call to action: ${DEFAULT_PROMO_PREFERENCES.callToAction}`,
-		);
-		expect(userInput).toContain(
-			`Promo date: ${new Date().toISOString().slice(0, 10)}`,
 		);
 	});
 });

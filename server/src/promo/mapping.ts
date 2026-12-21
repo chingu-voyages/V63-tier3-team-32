@@ -76,7 +76,7 @@ export function getEventPromotionDetails(
 	const verification = verifyDraftGenerationInputDetails(event);
 	if (!verification.ok) {
 		throw new Error(
-			`Promo facts incomplete: ${verification.missing.join(", ")}`,
+			`Required event details are missing: ${verification.missing.join(", ")}`,
 		);
 	}
 
@@ -84,7 +84,7 @@ export function getEventPromotionDetails(
 	const endsAt = event.ends_at;
 	const registrationLink = event.registration_link;
 	if (startsAt === null || endsAt === null || registrationLink === null) {
-		throw new Error("Promo facts incomplete");
+		throw new Error("Required event details are missing");
 	}
 
 	const preferences = brief

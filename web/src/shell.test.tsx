@@ -218,7 +218,10 @@ describe("event and promote pages", () => {
 		expect(
 			await within(main).findByRole("heading", { name: /Promote/i }),
 		).toBeTruthy();
-		expect(within(main).getByRole("tab", { name: "Brief" })).toBeTruthy();
+		expect(within(main).getByRole("heading", { name: "Brief" })).toBeTruthy();
+		expect(
+			within(main).getByRole("heading", { name: "Promotion" }),
+		).toBeTruthy();
 		expect(
 			within(main).getByRole("button", { name: /Save brief/i }),
 		).toBeTruthy();

@@ -1,27 +1,28 @@
 import type { EventPromotionDetails } from "./mapping.js";
 
-export type PromoDraftPromptInput = EventPromotionDetails;
-
-/** System prompt for promotion copy. Separate from the invite-copy default. */
 export const PROMO_DRAFT_SYSTEM_PROMPT = `You write promotion emails for events in a JSON formatted response.
 
-Use only the preferences and confirmed event facts in the user message. Do not invent a date, time, timezone, location, registration link, speaker, price, venue detail, or any other fact that is not listed.
+Use only the preferences and event details in the user message. Do not extrapolate information like date, time, timezone, location, registration link, speaker, price, venue detail, or any other fact that is not provided.
 
-Return one JSON object and nothing else. Do not wrap the JSON in markdown fences. Do not write any commentary before or after the JSON. The object must have exactly these three keys, each with a non-empty string value:
+Return a JSON object and nothing else. Do not wrap the JSON in markdown fences. Do not any text before or after the JSON. The object must have exactly these three keys, each with a non-empty string value:
 {"emailSubject":"...","emailBody":"...","socialCaption":"..."}
 
-emailSubject is a short email subject line.
-emailBody is the full email, including the requested call to action.
-socialCaption is a short social-media post.
+1. 'emailSubject' is a short email subject line.
+2. 'emailBody' is the full email, including the requested call to action.
+3. 'socialCaption' is a short social-media post.
 
-Copy the confirmed start date, start time, end date, end time, timezone, location, and registration link exactly as they appear in the user message. Include the event name. If a description is listed, you may use that wording; if it is omitted, do not invent one. Write for the requested audience and purpose, match the requested tone, and use the requested call to action. The promo date is when the promotion will be sent to the audience; it is not the event date.`;
+Use the start date, start time, end date, end time, timezone, location, and registration link exactly as they appear in the user message. Include the event name. If a description is listed, you may use that wording; if it is omitted, do not invent one. The promotion shoudl target for the requested audience and aligned to the purpose, match the requested tone, and use the requested call to action. The promo date is when the promotion will be sent to the audience; it is not the event date.
+`;
 
-type FormattedWhen = {
+type FormattedLocalDateTime = {
 	date: string;
 	time: string;
 };
 
-function formatWhen(iso: string, timeZone: string): FormattedWhen | null {
+export function formatLocalDateTime(
+	iso: string,
+	timeZone: string,
+): FormattedLocalDateTime | null {
 	if (Number.isNaN(Date.parse(iso))) return null;
 	try {
 		const when = new Date(iso);
@@ -46,59 +47,59 @@ function descriptionLine(description: string | null): string {
 	return `\nDescription: ${text}`;
 }
 
-function formattedFactsBlock(
-	input: PromoDraftPromptInput,
-	start: FormattedWhen,
-	end: FormattedWhen,
+function formattedEventInformation(
+	input: EventPromotionDetails,
+	start: FormattedLocalDateTime,
+	end: FormattedLocalDateTime,
 ): string {
-	return `Confirmed event facts. Copy the start date, start time, end date, end time, timezone, location, and registration link exactly as written below:
-Name: ${input.name}
-Start date: ${start.date}
-Start time: ${start.time}
-End date: ${end.date}
-End time: ${end.time}
-Timezone: ${input.timezone}
-Location: ${input.location}${descriptionLine(input.description)}
-Registration link: ${input.registrationLink}`;
+	return `
+	Name: ${input.name}
+	Start date: ${start.date}
+	Start time: ${start.time}
+	End date: ${end.date}
+	End time: ${end.time}
+	Timezone: ${input.timezone}
+	Location: ${input.location}${descriptionLine(input.description)}
+	Registration link: ${input.registrationLink}`;
 }
 
-function storedFactsBlock(input: PromoDraftPromptInput): string {
-	return `Confirmed event facts. Copy the stored start timestamp, end timestamp, timezone, location, and registration link unchanged. Do not convert or rewrite them:
-Name: ${input.name}
-Start timestamp: ${input.startsAt}
-End timestamp: ${input.endsAt}
-Timezone: ${input.timezone}
-Location: ${input.location}${descriptionLine(input.description)}
-Registration link: ${input.registrationLink}`;
+function defaultEventInformation(input: EventPromotionDetails): string {
+	return `
+	Name: ${input.name}
+	Start timestamp: ${input.startsAt}
+	End timestamp: ${input.endsAt}
+	Timezone: ${input.timezone}
+	Location: ${input.location}${descriptionLine(input.description)}
+	Registration link: ${input.registrationLink}
+	`;
 }
 
 /**
- * Interpolates promo preferences and confirmed event facts into the user
- * template. Required facts must already be present; this does not fill gaps.
+ * Interpolates promo preferences and confirmed event details into the user
+ * template. Required details must already be present; this does not fill gaps.
  */
-export function buildPromoDraftUserPrompt(
-	input: PromoDraftPromptInput,
-): string {
-	const { preferences } = input;
-	const start = formatWhen(input.startsAt, input.timezone);
-	const end = formatWhen(input.endsAt, input.timezone);
-	const facts =
+export function buildUserPrompt(event: EventPromotionDetails): string {
+	const { preferences } = event;
+	const start = formatLocalDateTime(event.startsAt, event.timezone);
+	const end = formatLocalDateTime(event.endsAt, event.timezone);
+	const eventInformation =
 		start && end
-			? formattedFactsBlock(input, start, end)
-			: storedFactsBlock(input);
+			? formattedEventInformation(event, start, end)
+			: defaultEventInformation(event);
 
-	return `Write the promotion copy for this confirmed event.
+	return `Write the promotion copy for this event.
 
-Promotion preferences:
-Promo date: ${preferences.promoDate}
-Audience: ${preferences.audience}
-Purpose: ${preferences.purpose}
-Tone: ${preferences.tone}
-Call to action: ${preferences.callToAction}
+					Promotion preferences:
+					Audience: ${preferences.audience}
+					Purpose: ${preferences.purpose}
+					Tone: ${preferences.tone}
+					Call to action: ${preferences.callToAction}
 
-${facts}
+					Confirmed event facts. Copy the start date, start time, end date, end time, timezone, location, and registration link exactly as written below:
 
-Return only a JSON object with exactly these keys and string values:
-{"emailSubject":"...","emailBody":"...","socialCaption":"..."}
-Do not wrap the JSON in markdown fences. Do not add any other text.`;
+					${eventInformation}
+
+					Return only a JSON object with exactly these keys and string values:
+					{"emailSubject":"...","emailBody":"...","socialCaption":"..."}
+					Do not wrap the JSON in markdown fences. Do not add any other text.`;
 }

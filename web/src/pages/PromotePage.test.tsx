@@ -277,7 +277,6 @@ describe("promote page generate", () => {
 
 		finish({ status: "generated", draft: generatedDraft });
 
-		fireEvent.click(await screen.findByRole("tab", { name: "Promotions" }));
 		expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
 		expect(
 			screen.getByText("Come to Community Hall and register."),
@@ -305,7 +304,6 @@ describe("promote page generate", () => {
 		});
 		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-		fireEvent.click(await screen.findByRole("tab", { name: "Promotions" }));
 		expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
 	});
 });

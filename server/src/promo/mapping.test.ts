@@ -69,7 +69,7 @@ describe("verifyDraftGenerationInputDetails", () => {
 		});
 	});
 
-	it("does not invent missing facts", () => {
+	it("does not invent missing event details", () => {
 		const result = verifyDraftGenerationInputDetails(
 			event({ registration_link: null }),
 		);
@@ -81,7 +81,7 @@ describe("verifyDraftGenerationInputDetails", () => {
 });
 
 describe("getEventPromotionDetails", () => {
-	it("maps a brief and event facts", () => {
+	it("maps a brief and event details", () => {
 		expect(getEventPromotionDetails(event(), brief())).toEqual({
 			preferences: {
 				promoDate: "2026-04-01",
@@ -112,7 +112,7 @@ describe("getEventPromotionDetails", () => {
 		expect(input.description).toBe("A talk");
 	});
 
-	it("throws instead of fabricating incomplete facts", () => {
+	it("throws instead of fabricating incomplete event details", () => {
 		expect(() =>
 			getEventPromotionDetails(event({ starts_at: null }), null),
 		).toThrow(/startsAt/);
@@ -120,7 +120,7 @@ describe("getEventPromotionDetails", () => {
 });
 
 describe("PromoDraftOutputSchema", () => {
-	it("requires non-empty trimmed copy fields", () => {
+	it("requires non-empty trimmed draft fields", () => {
 		expect(
 			PromoDraftOutputSchema.parse({
 				emailSubject: "  Join us  ",

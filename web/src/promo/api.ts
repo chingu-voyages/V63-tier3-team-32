@@ -55,7 +55,7 @@ function formatInstant(
 	}
 }
 
-/** Maps GET /api/events/:id (startsAt + timezone) into the Event facts strings. */
+/** Maps GET /api/events/:id (startsAt + timezone). */
 export function toEventInformation(record: EventRecord): EventInformation {
 	const timeZone = record.timezone || "UTC";
 	const startsAt = record.startsAt;

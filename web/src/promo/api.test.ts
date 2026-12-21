@@ -81,12 +81,12 @@ describe("toEventInformation", () => {
 	});
 
 	it("shifts time when the event timezone is not UTC", () => {
-		const facts = toEventInformation({
+		const eventInformation = toEventInformation({
 			...eventResponseBody,
 			timezone: "America/New_York",
 		});
-		expect(facts.time).toBe("13:30");
-		expect(facts.endTime).toBe("15:30");
+		expect(eventInformation.time).toBe("13:30");
+		expect(eventInformation.endTime).toBe("15:30");
 	});
 
 	it("does not invent date or time when startsAt is missing", () => {
@@ -104,7 +104,7 @@ describe("fetchEventInformation", () => {
 		getEvent.mockReset();
 	});
 
-	it("maps a GET /api/events/:id body onto Event facts", async () => {
+	it("maps a GET /api/events/:id body onto EventInformation", async () => {
 		getEvent.mockResolvedValue(jsonResponse(eventResponseBody));
 
 		await expect(
@@ -183,7 +183,7 @@ describe("generatePromotion", () => {
 		);
 	});
 
-	it("maps a 409 to missing facts", async () => {
+	it("maps a 409 to missing event details", async () => {
 		postPromotion.mockResolvedValue(
 			jsonResponse(
 				{

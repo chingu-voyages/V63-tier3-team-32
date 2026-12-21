@@ -20,24 +20,24 @@ import {
 	type PromoDraft,
 } from "../promo/types";
 
-type Tab = "brief" | "promotions";
 type LoadStatus = "loading" | "ready" | "error";
 
-const FACT_LABELS = {
+const REQUIRED_EVENT_DETAIL_LABELS = {
 	startsAt: "start time",
 	endsAt: "end time",
 	registrationLink: "registration link",
 } as const;
 
-function missingGenerateFacts(info: EventInformation | null): string[] {
+function getMissingEventDetails(info: EventInformation | null): string[] {
 	const missing: string[] = [];
-	if (!info?.startsAt) missing.push(FACT_LABELS.startsAt);
-	if (!info?.endsAt) missing.push(FACT_LABELS.endsAt);
-	if (!info?.registrationLink) missing.push(FACT_LABELS.registrationLink);
+	if (!info?.startsAt) missing.push(REQUIRED_EVENT_DETAIL_LABELS.startsAt);
+	if (!info?.endsAt) missing.push(REQUIRED_EVENT_DETAIL_LABELS.endsAt);
+	if (!info?.registrationLink)
+		missing.push(REQUIRED_EVENT_DETAIL_LABELS.registrationLink);
 	return missing;
 }
 
-function missingFactsMessage(labels: string[]) {
+function missingEventDetailsMessage(labels: string[]) {
 	return `Missing: ${labels.join(", ")}. Add them before generating.`;
 }
 
@@ -134,7 +134,6 @@ export function PromotePage() {
 	const { eventId = "" } = useParams();
 	const { eventInformation, loadedPreferences, loadStatus, loadMessage } =
 		usePromoBrief(eventId);
-	const [tab, setTab] = useState<Tab>("brief");
 	const [form, setForm] = useState<EventPromotionPreferenceForm>(defaultForm);
 	// Bumped only when a saved brief replaces the form, so the dropdowns remount
 	// and re-read each string. Edits keep the same key and preserve an Other draft.
@@ -230,10 +229,10 @@ export function PromotePage() {
 	}
 
 	const eventDisplayName = eventInformation?.name ?? "Event";
-	const missingFacts = missingGenerateFacts(eventInformation);
+	const missingEventDetails = getMissingEventDetails(eventInformation);
 	const generateBlocked =
 		loadStatus !== "ready" ||
-		missingFacts.length > 0 ||
+		missingEventDetails.length > 0 ||
 		generateState === "generating" ||
 		saveState === "saving";
 
@@ -263,10 +262,15 @@ export function PromotePage() {
 			if (result.status === "missing") {
 				setGenerateState("error");
 				const labels = Object.keys(result.fields).map(
-					(field) => FACT_LABELS[field as keyof typeof FACT_LABELS] ?? field,
+					(field) =>
+						REQUIRED_EVENT_DETAIL_LABELS[
+							field as keyof typeof REQUIRED_EVENT_DETAIL_LABELS
+						] ?? field,
 				);
 				setGenerateMessage(
-					labels.length > 0 ? missingFactsMessage(labels) : result.message,
+					labels.length > 0
+						? missingEventDetailsMessage(labels)
+						: result.message,
 				);
 				return;
 			}
@@ -279,7 +283,6 @@ export function PromotePage() {
 
 			setDraft(result.draft);
 			setGenerateState("idle");
-			setTab("promotions");
 		} catch {
 			setGenerateState("error");
 			setGenerateMessage("Could not generate the promotion draft. Retry.");
@@ -299,282 +302,241 @@ export function PromotePage() {
 				</div>
 			</div>
 
-			<div
-				role="tablist"
-				aria-label="Promotion sections"
-				className="mb-6 flex gap-2 border-b border-line"
-			>
-				<button
-					type="button"
-					role="tab"
-					id="tab-brief"
-					aria-selected={tab === "brief"}
-					aria-controls="panel-brief"
-					className={`rounded-t px-3 py-2 text-sm no-underline ${
-						tab === "brief"
-							? "border border-b-0 border-line bg-surface font-semibold text-fg"
-							: "text-muted hover:text-fg"
-					}`}
-					onClick={() => setTab("brief")}
-				>
-					Brief
-				</button>
-				<button
-					type="button"
-					role="tab"
-					id="tab-promotions"
-					aria-selected={tab === "promotions"}
-					aria-controls="panel-promotions"
-					className={`rounded-t px-3 py-2 text-sm no-underline ${
-						tab === "promotions"
-							? "border border-b-0 border-line bg-surface font-semibold text-fg"
-							: "text-muted hover:text-fg"
-					}`}
-					onClick={() => setTab("promotions")}
-				>
-					Promotions
-				</button>
-			</div>
+			<div className="grid gap-6 lg:grid-cols-2">
+				<div className="grid gap-6">
+					<form
+						onSubmit={onSave}
+						className="rounded border border-line bg-surface p-4"
+						noValidate
+					>
+						<h2 className="mt-0">Brief</h2>
 
-			<div
-				role="tabpanel"
-				id="panel-brief"
-				aria-labelledby="tab-brief"
-				hidden={tab !== "brief"}
-				className="grid gap-6 lg:grid-cols-2"
-			>
-				<form
-					onSubmit={onSave}
-					className="rounded border border-line bg-surface p-4"
-					noValidate
-				>
-					<h2 className="mt-0">Brief</h2>
-
-					{loadStatus === "loading" && (
-						<p className="text-muted">Loading brief…</p>
-					)}
-					{loadMessage && (
-						<p
-							className={loadStatus === "error" ? "text-accent" : "text-muted"}
-							role="status"
-						>
-							{loadMessage}
-						</p>
-					)}
-
-					<Dropdown
-						key={`audience-${formRevision}`}
-						label="Audience"
-						required
-						presets={PROMO_AUDIENCES}
-						otherOption={OTHER_OPTION}
-						initialValue={form.audience}
-						onChange={(audience) => setForm((prev) => ({ ...prev, audience }))}
-						error={fieldErrors.audience}
-						customLabel="Custom audience"
-						placeholder="Describe the audience"
-					/>
-
-					<Dropdown
-						key={`purpose-${formRevision}`}
-						label="Purpose"
-						required
-						presets={PROMO_PURPOSES}
-						otherOption={OTHER_OPTION}
-						initialValue={form.purpose}
-						onChange={(purpose) => setForm((prev) => ({ ...prev, purpose }))}
-						error={fieldErrors.purpose}
-						customLabel="Custom purpose"
-						placeholder="Describe the purpose"
-					/>
-
-					<Dropdown
-						key={`tone-${formRevision}`}
-						label="Tone"
-						required
-						presets={PROMO_TONES}
-						otherOption={OTHER_OPTION}
-						initialValue={form.tone}
-						onChange={(tone) => setForm((prev) => ({ ...prev, tone }))}
-						error={fieldErrors.tone}
-						customLabel="Custom tone"
-						placeholder="Describe the tone"
-					/>
-
-					<label className="mb-3 block">
-						<span className="mb-1 block font-medium">
-							Call to action <span aria-hidden="true">*</span>
-						</span>
-						<input
-							className="w-full rounded border border-line bg-bg px-3 py-2"
-							value={form.callToAction}
-							onChange={(e) =>
-								setForm((prev) => ({
-									...prev,
-									callToAction: e.target.value,
-								}))
-							}
-							aria-invalid={Boolean(fieldErrors.callToAction)}
-							required
-						/>
-						{fieldErrors.callToAction && (
-							<span className="mt-1 block text-sm text-accent">
-								{fieldErrors.callToAction}
-							</span>
+						{loadStatus === "loading" && (
+							<p className="text-muted">Loading brief…</p>
 						)}
-					</label>
-
-					<label className="mb-4 block">
-						<span className="mb-1 block font-medium">
-							Promo date <span aria-hidden="true">*</span>
-						</span>
-						<input
-							type="date"
-							className="w-full rounded border border-line bg-bg px-3 py-2"
-							value={form.promoDate}
-							onChange={(e) =>
-								setForm((prev) => ({ ...prev, promoDate: e.target.value }))
-							}
-							aria-invalid={Boolean(fieldErrors.promoDate)}
-							required
-						/>
-						{fieldErrors.promoDate && (
-							<span className="mt-1 block text-sm text-accent">
-								{fieldErrors.promoDate}
-							</span>
+						{loadMessage && (
+							<p
+								className={
+									loadStatus === "error" ? "text-accent" : "text-muted"
+								}
+								role="status"
+							>
+								{loadMessage}
+							</p>
 						)}
-					</label>
 
-					<div className="flex flex-wrap items-center gap-3">
-						<button
-							type="submit"
-							disabled={
-								saveState === "saving" || generateState === "generating"
+						<Dropdown
+							key={`audience-${formRevision}`}
+							label="Audience"
+							required
+							presets={PROMO_AUDIENCES}
+							otherOption={OTHER_OPTION}
+							initialValue={form.audience}
+							onChange={(audience) =>
+								setForm((prev) => ({ ...prev, audience }))
 							}
-							className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
-						>
-							{saveState === "saving" ? "Saving…" : "Save brief"}
-						</button>
-						<button
-							type="button"
-							disabled={generateBlocked}
-							onClick={() => void onGenerate()}
-							className="rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
-						>
-							{generateState === "generating" ? "Generating…" : "Generate"}
-						</button>
-					</div>
-					{missingFacts.length > 0 && loadStatus === "ready" && (
-						<p className="mb-0 mt-3 text-accent" role="status">
-							{missingFactsMessage(missingFacts)}{" "}
-							<Link to={`/events/${eventId}`}>Update the event</Link>
-						</p>
-					)}
-					{generateState === "generating" && (
-						<p className="mb-0 mt-3 text-muted" role="status">
-							Generating promotion draft…
-						</p>
-					)}
-					{generateMessage && generateState === "error" && (
-						<p className="mb-0 mt-3 text-accent" role="status">
-							{generateMessage}{" "}
+							error={fieldErrors.audience}
+							customLabel="Custom audience"
+							placeholder="Describe the audience"
+						/>
+
+						<Dropdown
+							key={`purpose-${formRevision}`}
+							label="Purpose"
+							required
+							presets={PROMO_PURPOSES}
+							otherOption={OTHER_OPTION}
+							initialValue={form.purpose}
+							onChange={(purpose) => setForm((prev) => ({ ...prev, purpose }))}
+							error={fieldErrors.purpose}
+							customLabel="Custom purpose"
+							placeholder="Describe the purpose"
+						/>
+
+						<Dropdown
+							key={`tone-${formRevision}`}
+							label="Tone"
+							required
+							presets={PROMO_TONES}
+							otherOption={OTHER_OPTION}
+							initialValue={form.tone}
+							onChange={(tone) => setForm((prev) => ({ ...prev, tone }))}
+							error={fieldErrors.tone}
+							customLabel="Custom tone"
+							placeholder="Describe the tone"
+						/>
+
+						<label className="mb-3 block">
+							<span className="mb-1 block font-medium">
+								Call to action <span aria-hidden="true">*</span>
+							</span>
+							<input
+								className="w-full rounded border border-line bg-bg px-3 py-2"
+								value={form.callToAction}
+								onChange={(e) =>
+									setForm((prev) => ({
+										...prev,
+										callToAction: e.target.value,
+									}))
+								}
+								aria-invalid={Boolean(fieldErrors.callToAction)}
+								required
+							/>
+							{fieldErrors.callToAction && (
+								<span className="mt-1 block text-sm text-accent">
+									{fieldErrors.callToAction}
+								</span>
+							)}
+						</label>
+
+						<label className="mb-4 block">
+							<span className="mb-1 block font-medium">
+								Promo date <span aria-hidden="true">*</span>
+							</span>
+							<input
+								type="date"
+								className="w-full rounded border border-line bg-bg px-3 py-2"
+								value={form.promoDate}
+								onChange={(e) =>
+									setForm((prev) => ({ ...prev, promoDate: e.target.value }))
+								}
+								aria-invalid={Boolean(fieldErrors.promoDate)}
+								required
+							/>
+							{fieldErrors.promoDate && (
+								<span className="mt-1 block text-sm text-accent">
+									{fieldErrors.promoDate}
+								</span>
+							)}
+						</label>
+
+						<div className="flex flex-wrap items-center gap-3">
+							<button
+								type="submit"
+								disabled={
+									saveState === "saving" || generateState === "generating"
+								}
+								className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
+							>
+								{saveState === "saving" ? "Saving…" : "Save brief"}
+							</button>
 							<button
 								type="button"
+								disabled={generateBlocked}
 								onClick={() => void onGenerate()}
-								className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
+								className="rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 							>
-								Retry
+								{generateState === "generating" ? "Generating…" : "Generate"}
 							</button>
+						</div>
+						{missingEventDetails.length > 0 && loadStatus === "ready" && (
+							<p className="mb-0 mt-3 text-accent" role="status">
+								{missingEventDetailsMessage(missingEventDetails)}{" "}
+								<Link to={`/events/${eventId}`}>Update the event</Link>
+							</p>
+						)}
+						{generateState === "generating" && (
+							<p className="mb-0 mt-3 text-muted" role="status">
+								Generating promotion draft…
+							</p>
+						)}
+						{generateMessage && generateState === "error" && (
+							<p className="mb-0 mt-3 text-accent" role="status">
+								{generateMessage}{" "}
+								<button
+									type="button"
+									onClick={() => void onGenerate()}
+									className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
+								>
+									Retry
+								</button>
+							</p>
+						)}
+						{saveMessage && (
+							<p
+								className={`mb-0 mt-3 ${
+									saveState === "error" ? "text-accent" : "text-muted"
+								}`}
+								role="status"
+							>
+								{saveMessage}
+							</p>
+						)}
+					</form>
+
+					<aside className="rounded border border-line bg-surface p-4">
+						<h2 className="mt-0">Event details</h2>
+						<p className="mb-2 text-sm text-muted">
+							Confirmed details are shown read-only. Missing values are never
+							invented.
 						</p>
-					)}
-					{saveMessage && (
-						<p
-							className={`mb-0 mt-3 ${
-								saveState === "error" ? "text-accent" : "text-muted"
-							}`}
-							role="status"
-						>
-							{saveMessage}
-						</p>
-					)}
-				</form>
+						<dl className="m-0 grid gap-2">
+							<div>
+								<dt className="text-sm text-muted">Name</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.name ?? "—"}
+								</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Date</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.date ?? "—"}
+								</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Time</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.time ?? "—"}
+								</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">End time</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.endTime ?? "—"}
+								</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Location</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.location ?? "—"}
+								</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Registration link</dt>
+								<dd className="m-0 font-medium">
+									{eventInformation?.registrationLink ?? "—"}
+								</dd>
+							</div>
+						</dl>
+					</aside>
+				</div>
 
 				<aside className="rounded border border-line bg-surface p-4">
-					<h2 className="mt-0">Event facts</h2>
-					<p className="mb-2 text-sm text-muted">
-						Confirmed details are shown read-only. Missing values are never
-						invented.
-					</p>
-					<dl className="m-0 grid gap-2">
-						<div>
-							<dt className="text-sm text-muted">Name</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.name ?? "—"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Date</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.date ?? "—"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Time</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.time ?? "—"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">End time</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.endTime ?? "—"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Location</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.location ?? "—"}
-							</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Registration link</dt>
-							<dd className="m-0 font-medium">
-								{eventInformation?.registrationLink ?? "—"}
-							</dd>
-						</div>
-					</dl>
+					<h2 className="mt-0">Promotion</h2>
+					{draft ? (
+						<dl className="m-0 grid gap-4">
+							<div>
+								<dt className="text-sm text-muted">Email subject</dt>
+								<dd className="m-0 font-medium">{draft.emailSubject}</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Email body</dt>
+								<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
+							</div>
+							<div>
+								<dt className="text-sm text-muted">Social caption</dt>
+								<dd className="m-0 whitespace-pre-wrap">
+									{draft.socialCaption}
+								</dd>
+							</div>
+						</dl>
+					) : (
+						<p className="mb-0 text-muted">
+							Email subject, body, and social caption will appear here after you
+							generate.
+						</p>
+					)}
 				</aside>
-			</div>
-
-			<div
-				role="tabpanel"
-				id="panel-promotions"
-				aria-labelledby="tab-promotions"
-				hidden={tab !== "promotions"}
-				className="rounded border border-line bg-surface p-4"
-			>
-				<h2 className="mt-0">Promotions</h2>
-				{draft ? (
-					<dl className="m-0 grid gap-4">
-						<div>
-							<dt className="text-sm text-muted">Email subject</dt>
-							<dd className="m-0 font-medium">{draft.emailSubject}</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Email body</dt>
-							<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
-						</div>
-						<div>
-							<dt className="text-sm text-muted">Social caption</dt>
-							<dd className="m-0 whitespace-pre-wrap">{draft.socialCaption}</dd>
-						</div>
-					</dl>
-				) : (
-					<p className="mb-0 text-muted">
-						Generated email subject, body, and social caption will appear here.
-						Save a brief first, then generate from this screen.
-					</p>
-				)}
 			</div>
 		</section>
 	);

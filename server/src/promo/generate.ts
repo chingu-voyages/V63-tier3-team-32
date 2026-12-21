@@ -7,7 +7,8 @@ import {
 	verifyDraftGenerationInputDetails,
 } from "./mapping.js";
 import {
-	buildPromoDraftUserPrompt,
+	buildUserPrompt,
+	formatLocalDateTime,
 	PROMO_DRAFT_SYSTEM_PROMPT,
 } from "./prompt.js";
 import { type PromoDraftOutput, PromoDraftOutputSchema } from "./schemas.js";
@@ -66,14 +67,42 @@ export function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
 	return result.data;
 }
 
+function requiredEventDetailStrings(input: EventPromotionDetails): string[] {
+	const start = formatLocalDateTime(input.startsAt, input.timezone);
+	const end = formatLocalDateTime(input.endsAt, input.timezone);
+	const when =
+		start && end
+			? [start.date, start.time, end.date, end.time]
+			: [input.startsAt, input.endsAt];
+	return [input.location, input.registrationLink, ...when];
+}
+
+/** Rejects drafts that drop or rewrite required event details. */
+export function hasEventDetails(
+	draft: PromoDraftOutput,
+	input: EventPromotionDetails,
+): void {
+	const combined = `${draft.emailSubject}\n${draft.emailBody}\n${draft.socialCaption}`;
+	const missing = requiredEventDetailStrings(input).filter(
+		(value) => !combined.includes(value),
+	);
+	if (missing.length > 0) {
+		throw new PromoGenerationError(
+			"Model output omitted or changed required event details",
+		);
+	}
+}
+
 export async function generatePromoDraft(
 	input: EventPromotionDetails,
 ): Promise<PromoDraftOutput> {
 	const { modelOutput } = await getModelResponse({
-		userInput: buildPromoDraftUserPrompt(input),
+		userInput: buildUserPrompt(input),
 		systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
 	});
-	return parsePromoDraftOutput(modelOutput);
+	const draft = parsePromoDraftOutput(modelOutput);
+	hasEventDetails(draft, input);
+	return draft;
 }
 
 export async function generatePromoDraftForEvent(
