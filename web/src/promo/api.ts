@@ -1,17 +1,14 @@
 import { client } from "../api";
-import { getSupabaseClient } from "../supabase";
-import type { EventInformation, EventPromotionPreferenceForm } from "./types";
+import { getOrganizerAuthHeaders } from "../auth";
+import type {
+	EventInformation,
+	EventPromotionPreferenceForm,
+	PromoDraft,
+} from "./types";
 
 type ApiErrorResponse = {
 	error?: { code?: string; message?: string; fields?: Record<string, string> };
 };
-
-async function organizerAuthHeaders(): Promise<Record<string, string>> {
-	const { data } = await getSupabaseClient().auth.getSession();
-	const accessToken = data.session?.access_token;
-	if (!accessToken) return {};
-	return { Authorization: `Bearer ${accessToken}` };
-}
 
 async function readApiErrorResponse(
 	response: Response,
@@ -27,6 +24,9 @@ const missingEventInformation: EventInformation = {
 	name: "Event",
 	date: "—",
 	time: "—",
+	startsAt: null,
+	endsAt: null,
+	endTime: "—",
 	location: "—",
 	registrationLink: null,
 };
@@ -34,41 +34,49 @@ const missingEventInformation: EventInformation = {
 type EventRecord = {
 	name?: string;
 	startsAt?: string | null;
+	endsAt?: string | null;
 	timezone?: string | null;
 	location?: string | null;
 	registrationLink?: string | null;
 };
 
-function formatStartsAt(
-	startsAt: string,
+function formatInstant(
+	iso: string,
 	timeZone: string,
 	options: Intl.DateTimeFormatOptions,
 ): string | null {
-	if (Number.isNaN(Date.parse(startsAt))) return null;
+	if (Number.isNaN(Date.parse(iso))) return null;
 	try {
 		return new Intl.DateTimeFormat("en-GB", { ...options, timeZone }).format(
-			new Date(startsAt),
+			new Date(iso),
 		);
 	} catch {
 		return null;
 	}
 }
 
-/** Maps GET /api/events/:id (startsAt + timezone) into the Event facts strings. */
+/** Maps GET /api/events/:id (startsAt + timezone). */
 export function toEventInformation(record: EventRecord): EventInformation {
 	const timeZone = record.timezone || "UTC";
 	const startsAt = record.startsAt;
+	const endsAt = record.endsAt;
 	const date = startsAt
-		? (formatStartsAt(startsAt, timeZone, { dateStyle: "full" }) ?? "—")
+		? (formatInstant(startsAt, timeZone, { dateStyle: "full" }) ?? "—")
 		: "—";
 	const time = startsAt
-		? (formatStartsAt(startsAt, timeZone, { timeStyle: "short" }) ?? "—")
+		? (formatInstant(startsAt, timeZone, { timeStyle: "short" }) ?? "—")
+		: "—";
+	const endTime = endsAt
+		? (formatInstant(endsAt, timeZone, { timeStyle: "short" }) ?? "—")
 		: "—";
 
 	return {
 		name: record.name ?? "Event",
 		date,
 		time,
+		startsAt: startsAt ?? null,
+		endsAt: endsAt ?? null,
+		endTime,
 		location: record.location ?? "—",
 		registrationLink: record.registrationLink ?? null,
 	};
@@ -77,9 +85,10 @@ export function toEventInformation(record: EventRecord): EventInformation {
 export async function fetchEventInformation(
 	eventId: string,
 ): Promise<EventInformation> {
-	const eventResponse = await client.api.events[":id"].$get({
-		param: { id: eventId },
-	});
+	const eventResponse = await client.api.events[":id"].$get(
+		{ param: { id: eventId } },
+		{ headers: await getOrganizerAuthHeaders() },
+	);
 	if (!eventResponse.ok) return missingEventInformation;
 
 	return toEventInformation((await eventResponse.json()) as EventRecord);
@@ -96,7 +105,7 @@ export async function fetchPreferences(
 ): Promise<FetchPreferencesResult> {
 	const preferenceResponse = await client.api.events[":eventId"][
 		"promo-brief"
-	].$get({ param: { eventId } }, { headers: await organizerAuthHeaders() });
+	].$get({ param: { eventId } }, { headers: await getOrganizerAuthHeaders() });
 
 	const statusCode = preferenceResponse.status as number;
 
@@ -137,7 +146,7 @@ export async function savePreferences(
 ): Promise<SavePreferencesResult> {
 	const saveResponse = await client.api.events[":eventId"]["promo-brief"].$put(
 		{ param: { eventId }, json: preferences },
-		{ headers: await organizerAuthHeaders() },
+		{ headers: await getOrganizerAuthHeaders() },
 	);
 
 	const statusCode = saveResponse.status as number;
@@ -171,6 +180,56 @@ export async function savePreferences(
 			purpose: savedPreferences.purpose,
 			tone: savedPreferences.tone,
 			callToAction: savedPreferences.callToAction,
+		},
+	};
+}
+
+export type GeneratePromotionResult =
+	| { status: "generated"; draft: PromoDraft }
+	| { status: "unauthorized" }
+	| { status: "missing"; message: string; fields: Record<string, string> }
+	| { status: "error"; message: string };
+
+export async function generatePromotion(
+	eventId: string,
+): Promise<GeneratePromotionResult> {
+	const generateResponse = await client.api.events[":eventId"].promotions.$post(
+		{ param: { eventId } },
+		{ headers: await getOrganizerAuthHeaders() },
+	);
+
+	const statusCode = generateResponse.status as number;
+
+	if (statusCode === 401) return { status: "unauthorized" };
+
+	if (statusCode === 409) {
+		const errorBody = await readApiErrorResponse(generateResponse);
+		return {
+			status: "missing",
+			message:
+				errorBody.error?.message ??
+				"Add the missing event details before generating",
+			fields: errorBody.error?.fields ?? {},
+		};
+	}
+
+	if (!generateResponse.ok) {
+		const errorBody = await readApiErrorResponse(generateResponse);
+		return {
+			status: "error",
+			message:
+				errorBody.error?.message ??
+				"Could not generate the promotion draft. Retry.",
+		};
+	}
+
+	const draft = (await generateResponse.json()) as PromoDraft;
+	return {
+		status: "generated",
+		draft: {
+			emailSubject: draft.emailSubject,
+			emailBody: draft.emailBody,
+			socialCaption: draft.socialCaption,
 		},
 	};
 }

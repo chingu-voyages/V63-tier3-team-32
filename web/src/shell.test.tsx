@@ -30,10 +30,22 @@ vi.mock("./promo/api", () => ({
 			name: "Spring Meetup",
 			date: "2026-12-25",
 			time: "00:00",
+			startsAt: "2026-12-25T00:00:00+00:00",
+			endsAt: "2026-12-25T02:00:00+00:00",
+			endTime: "02:00",
 			location: "Community Hall",
 			registrationLink: null,
 		}),
 	fetchPreferences: () => Promise.resolve({ status: "none" }),
+	generatePromotion: () =>
+		Promise.resolve({
+			status: "generated",
+			draft: {
+				emailSubject: "Join",
+				emailBody: "Come",
+				socialCaption: "See you",
+			},
+		}),
 	savePreferences: () =>
 		Promise.resolve({
 			status: "saved",
@@ -206,7 +218,10 @@ describe("event and promote pages", () => {
 		expect(
 			await within(main).findByRole("heading", { name: /Promote/i }),
 		).toBeTruthy();
-		expect(within(main).getByRole("tab", { name: "Brief" })).toBeTruthy();
+		expect(within(main).getByRole("heading", { name: "Brief" })).toBeTruthy();
+		expect(
+			within(main).getByRole("heading", { name: "Promotion" }),
+		).toBeTruthy();
 		expect(
 			within(main).getByRole("button", { name: /Save brief/i }),
 		).toBeTruthy();

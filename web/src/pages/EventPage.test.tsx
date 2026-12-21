@@ -20,6 +20,16 @@ const api = vi.hoisted(() => ({
 	patchEvent: vi.fn(),
 }));
 
+vi.mock("../supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: async () => ({
+				data: { session: { access_token: "test-token" } },
+			}),
+		},
+	}),
+}));
+
 vi.mock("../api", () => ({
 	client: {
 		api: {
@@ -105,6 +115,17 @@ describe("event page attendees", () => {
 				name: "Attendees (2) · 1 checked in",
 			}),
 		).toBeTruthy();
+		expect(api.getEvent).toHaveBeenCalledWith(
+			{ param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
+		expect(api.list).toHaveBeenCalledWith(
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				query: {},
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("says so when there are no attendees", async () => {
@@ -122,10 +143,13 @@ describe("event page attendees", () => {
 		});
 		await waitFor(() => expect(screen.queryByText("Ada Lovelace")).toBeNull());
 		expect(screen.getByText("Sam Okoro")).toBeTruthy();
-		expect(api.list).toHaveBeenLastCalledWith({
-			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-			query: { name: "okoro" },
-		});
+		expect(api.list).toHaveBeenLastCalledWith(
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				query: { name: "okoro" },
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("also searches by registration ID when the text looks like one", async () => {
@@ -139,10 +163,13 @@ describe("event page attendees", () => {
 		});
 		await waitFor(() => expect(screen.queryByText("Sam Okoro")).toBeNull());
 		expect(screen.getByText("Ada Lovelace")).toBeTruthy();
-		expect(api.list).toHaveBeenCalledWith({
-			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-			query: { registrationId: "k7q2mx" },
-		});
+		expect(api.list).toHaveBeenCalledWith(
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				query: { registrationId: "k7q2mx" },
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("says so when a search finds nobody", async () => {

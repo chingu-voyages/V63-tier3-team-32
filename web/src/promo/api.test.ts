@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getEvent = vi.hoisted(() => vi.fn());
+const postPromotion = vi.hoisted(() => vi.fn());
 
 vi.mock("../api", () => ({
 	client: {
@@ -9,12 +10,31 @@ vi.mock("../api", () => ({
 				":id": {
 					$get: getEvent,
 				},
+				":eventId": {
+					promotions: {
+						$post: postPromotion,
+					},
+				},
 			},
 		},
 	},
 }));
 
-import { fetchEventInformation, toEventInformation } from "./api";
+vi.mock("../supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: async () => ({
+				data: { session: { access_token: "test-token" } },
+			}),
+		},
+	}),
+}));
+
+import {
+	fetchEventInformation,
+	generatePromotion,
+	toEventInformation,
+} from "./api";
 
 function jsonResponse(body: unknown, status = 200) {
 	return {
@@ -44,24 +64,29 @@ const eventResponseBody = {
 	updatedAt: "2026-01-01T00:00:00+00:00",
 };
 
+const authHeaders = { headers: { Authorization: "Bearer test-token" } };
+
 describe("toEventInformation", () => {
 	it("formats startsAt into date and time in the event timezone", () => {
 		expect(toEventInformation(eventResponseBody)).toEqual({
 			name: "Spring Meetup",
 			date: "Thursday, 10 December 2026",
 			time: "18:30",
+			startsAt: "2026-12-10T18:30:00+00:00",
+			endsAt: "2026-12-10T20:30:00+00:00",
+			endTime: "20:30",
 			location: "Community Hall",
 			registrationLink: "https://example.com/register",
 		});
 	});
 
 	it("shifts time when the event timezone is not UTC", () => {
-		expect(
-			toEventInformation({
-				...eventResponseBody,
-				timezone: "America/New_York",
-			}).time,
-		).toBe("13:30");
+		const eventInformation = toEventInformation({
+			...eventResponseBody,
+			timezone: "America/New_York",
+		});
+		expect(eventInformation.time).toBe("13:30");
+		expect(eventInformation.endTime).toBe("15:30");
 	});
 
 	it("does not invent date or time when startsAt is missing", () => {
@@ -79,7 +104,7 @@ describe("fetchEventInformation", () => {
 		getEvent.mockReset();
 	});
 
-	it("maps a GET /api/events/:id body onto Event facts", async () => {
+	it("maps a GET /api/events/:id body onto EventInformation", async () => {
 		getEvent.mockResolvedValue(jsonResponse(eventResponseBody));
 
 		await expect(
@@ -88,12 +113,16 @@ describe("fetchEventInformation", () => {
 			name: "Spring Meetup",
 			date: "Thursday, 10 December 2026",
 			time: "18:30",
+			startsAt: "2026-12-10T18:30:00+00:00",
+			endsAt: "2026-12-10T20:30:00+00:00",
+			endTime: "20:30",
 			location: "Community Hall",
 			registrationLink: "https://example.com/register",
 		});
-		expect(getEvent).toHaveBeenCalledWith({
-			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-		});
+		expect(getEvent).toHaveBeenCalledWith(
+			{ param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
+			authHeaders,
+		);
 	});
 
 	it("accepts a timestamptz value returned as UTC Z", async () => {
@@ -123,8 +152,78 @@ describe("fetchEventInformation", () => {
 			name: "Event",
 			date: "—",
 			time: "—",
+			startsAt: null,
+			endsAt: null,
+			endTime: "—",
 			location: "—",
 			registrationLink: null,
+		});
+	});
+});
+
+describe("generatePromotion", () => {
+	beforeEach(() => {
+		postPromotion.mockReset();
+	});
+
+	it("returns the three draft fields", async () => {
+		const draft = {
+			emailSubject: "Join Spring Meetup",
+			emailBody: "Come to Community Hall.",
+			socialCaption: "See you there",
+		};
+		postPromotion.mockResolvedValue(jsonResponse(draft));
+
+		await expect(
+			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
+		).resolves.toEqual({ status: "generated", draft });
+		expect(postPromotion).toHaveBeenCalledWith(
+			{ param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
+			authHeaders,
+		);
+	});
+
+	it("maps a 409 to missing event details", async () => {
+		postPromotion.mockResolvedValue(
+			jsonResponse(
+				{
+					error: {
+						code: "conflict",
+						message: "Add the missing event details before generating",
+						fields: { registrationLink: "Field is required." },
+					},
+				},
+				409,
+			),
+		);
+
+		await expect(
+			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
+		).resolves.toEqual({
+			status: "missing",
+			message: "Add the missing event details before generating",
+			fields: { registrationLink: "Field is required." },
+		});
+	});
+
+	it("maps a 502 to a retryable error", async () => {
+		postPromotion.mockResolvedValue(
+			jsonResponse(
+				{
+					error: {
+						code: "draft_generation_failed",
+						message: "Could not generate the promotion draft. Retry.",
+					},
+				},
+				502,
+			),
+		);
+
+		await expect(
+			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
+		).resolves.toEqual({
+			status: "error",
+			message: "Could not generate the promotion draft. Retry.",
 		});
 	});
 });

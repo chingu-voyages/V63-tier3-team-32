@@ -1,0 +1,137 @@
+import type { Database } from "@event-planner/db-types";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { getModelResponse } from "../ai/client.js";
+import {
+	type EventPromotionDetails,
+	getEventPromotionDetails,
+	verifyDraftGenerationInputDetails,
+} from "./mapping.js";
+import {
+	buildUserPrompt,
+	formatLocalDateTime,
+	PROMO_DRAFT_SYSTEM_PROMPT,
+} from "./prompt.js";
+import { type PromoDraftOutput, PromoDraftOutputSchema } from "./schemas.js";
+
+/** Thrown when model text is not valid JSON or fails PromoDraftOutputSchema. */
+export class PromoGenerationError extends Error {
+	constructor(message: string, options?: { cause?: unknown }) {
+		super(message, options);
+		this.name = "PromoDraftOutputError";
+	}
+}
+
+export class PromoEventNotFoundError extends Error {
+	readonly eventId: string;
+
+	constructor(eventId: string) {
+		super(`Event not found: ${eventId}`);
+		this.name = "PromoEventNotFoundError";
+		this.eventId = eventId;
+	}
+}
+
+export class PromoDetailsMissingError extends Error {
+	readonly missing: ("startsAt" | "endsAt" | "registrationLink")[];
+
+	constructor(missing: ("startsAt" | "endsAt" | "registrationLink")[]) {
+		super(`Promo details incomplete: ${missing.join(", ")}`);
+		this.name = "PromoDetailsMissingError";
+		this.missing = missing;
+	}
+}
+
+function stripMarkdownFences(text: string): string {
+	const trimmed = text.trim();
+	const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
+	const inner = fenced?.[1];
+	return inner === undefined ? trimmed : inner.trim();
+}
+
+export function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stripMarkdownFences(modelOutput));
+	} catch (cause) {
+		throw new PromoGenerationError("Model output is not valid JSON", {
+			cause,
+		});
+	}
+
+	const result = PromoDraftOutputSchema.safeParse(parsed);
+	if (!result.success) {
+		throw new PromoGenerationError("Model output failed promo draft schema", {
+			cause: result.error,
+		});
+	}
+	return result.data;
+}
+
+function requiredEventDetailStrings(input: EventPromotionDetails): string[] {
+	const start = formatLocalDateTime(input.startsAt, input.timezone);
+	const end = formatLocalDateTime(input.endsAt, input.timezone);
+	const when =
+		start && end
+			? [start.date, start.time, end.date, end.time]
+			: [input.startsAt, input.endsAt];
+	return [input.location, input.registrationLink, ...when];
+}
+
+/** Rejects drafts that drop or rewrite required event details. */
+export function hasEventDetails(
+	draft: PromoDraftOutput,
+	input: EventPromotionDetails,
+): void {
+	const combined = `${draft.emailSubject}\n${draft.emailBody}\n${draft.socialCaption}`;
+	const missing = requiredEventDetailStrings(input).filter(
+		(value) => !combined.includes(value),
+	);
+	if (missing.length > 0) {
+		throw new PromoGenerationError(
+			"Model output omitted or changed required event details",
+		);
+	}
+}
+
+export async function generatePromoDraft(
+	input: EventPromotionDetails,
+): Promise<PromoDraftOutput> {
+	const { modelOutput } = await getModelResponse({
+		userInput: buildUserPrompt(input),
+		systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
+	});
+	const draft = parsePromoDraftOutput(modelOutput);
+	hasEventDetails(draft, input);
+	return draft;
+}
+
+export async function generatePromoDraftForEvent(
+	db: SupabaseClient<Database>,
+	eventId: string,
+): Promise<PromoDraftOutput> {
+	const { data: event, error: eventError } = await db
+		.from("events")
+		.select("*")
+		.eq("id", eventId)
+		.maybeSingle();
+
+	if (eventError) throw new Error(`Reading event: ${eventError.message}`);
+	if (!event) throw new PromoEventNotFoundError(eventId);
+
+	const res = verifyDraftGenerationInputDetails(event);
+	if (!res.ok) throw new PromoDetailsMissingError(res.missing);
+
+	const { data: promo_brief_details, error: dbError } = await db
+		.from("promo_briefs")
+		.select("*")
+		.eq("event_id", eventId)
+		.maybeSingle();
+
+	if (dbError) {
+		throw new Error(`Reading promo brief: ${dbError.message}`);
+	}
+
+	return generatePromoDraft(
+		getEventPromotionDetails(event, promo_brief_details),
+	);
+}

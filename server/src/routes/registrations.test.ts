@@ -14,9 +14,11 @@ type Attendee = {
 const event = {
 	name: "Spring Meetup",
 	startsAt: "2026-12-10T18:30:00+00:00",
+	endsAt: "2026-12-10T20:30:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 80,
 	timezone: "Europe/London",
+	registrationLink: "https://example.com/register",
 };
 
 async function signInGuest() {

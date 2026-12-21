@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { client } from "../api";
+import { getOrganizerAuthHeaders } from "../auth";
 
 type Status = "draft" | "upcoming" | "completed";
 
@@ -41,18 +42,19 @@ export function EventsPage() {
 		let current = true;
 		setEvents(null);
 		setError(undefined);
-		client.api.events
-			.$get({ query: filter === "all" ? {} : { status: filter } })
-			.then(async (res) => {
-				if (!res.ok) {
-					const body = (await res.json().catch(() => ({}))) as {
-						error?: { message?: string };
-					};
-					throw new Error(body.error?.message ?? "Something went wrong");
-				}
-				if (current) setEvents((await res.json()) as EventSummary[]);
-			})
-			.catch((e: Error) => current && setError(e.message));
+		(async () => {
+			const res = await client.api.events.$get(
+				{ query: filter === "all" ? {} : { status: filter } },
+				{ headers: await getOrganizerAuthHeaders() },
+			);
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as {
+					error?: { message?: string };
+				};
+				throw new Error(body.error?.message ?? "Something went wrong");
+			}
+			if (current) setEvents((await res.json()) as EventSummary[]);
+		})().catch((e: Error) => current && setError(e.message));
 		return () => {
 			current = false;
 		};

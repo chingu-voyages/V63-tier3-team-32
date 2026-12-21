@@ -2,11 +2,15 @@ import { Constants } from "@event-planner/db-types";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { client } from "../api";
+import { getOrganizerAuthHeaders } from "../auth";
 import { zonedToIso } from "../lib/zonedTime";
 
 const { event_category, event_format } = Constants.public.Enums;
 
-const label = (value: string) => value.replace(/_/g, " ");
+const label = (value: string) => {
+	const spaced = value.replace(/_/g, " ");
+	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+};
 
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const ZONES = [
@@ -61,28 +65,40 @@ export function NewEventPage() {
 			setErrors({ startsAt: "Enter a start date and time" });
 			return;
 		}
+		const registrationLink = text("registrationLink");
+		if (!registrationLink) {
+			setErrors({ registrationLink: "Required" });
+			return;
+		}
 		const endsAt = instant("end");
+		if (!endsAt) {
+			setErrors({ endsAt: "Enter an end date and time" });
+			return;
+		}
 		const ticketPrice = text("ticketPrice");
 
 		setSaving(true);
 		setFormError(undefined);
 		setErrors({});
 		try {
-			const res = await client.api.events.$post({
-				json: {
-					name: text("name"),
-					startsAt,
-					endsAt,
-					timezone,
-					location: text("location"),
-					description: text("description") || undefined,
-					category: text("category") as (typeof event_category)[number],
-					format: text("format") as (typeof event_format)[number],
-					targetAttendance: Number(text("targetAttendance")),
-					ticketPrice: ticketPrice ? Number(ticketPrice) : undefined,
-					registrationLink: text("registrationLink") || undefined,
+			const res = await client.api.events.$post(
+				{
+					json: {
+						name: text("name"),
+						startsAt,
+						endsAt,
+						timezone,
+						location: text("location"),
+						description: text("description") || undefined,
+						category: text("category") as (typeof event_category)[number],
+						format: text("format") as (typeof event_format)[number],
+						targetAttendance: Number(text("targetAttendance")),
+						ticketPrice: ticketPrice ? Number(ticketPrice) : undefined,
+						registrationLink,
+					},
 				},
-			});
+				{ headers: await getOrganizerAuthHeaders() },
+			);
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as {
 					error?: { message?: string; fields?: Record<string, string> };
@@ -136,19 +152,21 @@ export function NewEventPage() {
 						className={inputClass}
 					/>
 				</Field>
-				<Field name="endDate" text="End date" error={errors.endsAt}>
+				<Field name="endDate" text="End date *" error={errors.endsAt}>
 					<input
 						id="endDate"
 						name="endDate"
 						type="date"
+						required
 						className={inputClass}
 					/>
 				</Field>
-				<Field name="endTime" text="End time">
+				<Field name="endTime" text="End time *">
 					<input
 						id="endTime"
 						name="endTime"
 						type="time"
+						required
 						className={inputClass}
 					/>
 				</Field>
@@ -239,13 +257,14 @@ export function NewEventPage() {
 				<div className="sm:col-span-2">
 					<Field
 						name="registrationLink"
-						text="Registration link"
+						text="Registration link *"
 						error={errors.registrationLink}
 					>
 						<input
 							id="registrationLink"
 							name="registrationLink"
 							type="url"
+							required
 							placeholder="https://example.com/register"
 							className={inputClass}
 						/>

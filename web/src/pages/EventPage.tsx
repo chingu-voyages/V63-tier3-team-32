@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { client } from "../api";
+import { getOrganizerAuthHeaders } from "../auth";
 import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
 import { CompleteEvent } from "./CompleteEvent";
 
@@ -65,26 +66,36 @@ export function EventPage() {
 	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
 	const loadAttendees = useCallback(async () => {
+		const headers = await getOrganizerAuthHeaders();
 		const term = search.trim();
 		const requests = term
 			? [
-					client.api.events[":eventId"].registrations.$get({
-						param: { eventId },
-						query: { name: term },
-					}),
+					client.api.events[":eventId"].registrations.$get(
+						{
+							param: { eventId },
+							query: { name: term },
+						},
+						{ headers },
+					),
 				]
 			: [
-					client.api.events[":eventId"].registrations.$get({
-						param: { eventId },
-						query: {},
-					}),
+					client.api.events[":eventId"].registrations.$get(
+						{
+							param: { eventId },
+							query: {},
+						},
+						{ headers },
+					),
 				];
 		if (LOOKS_LIKE_ID.test(term)) {
 			requests.push(
-				client.api.events[":eventId"].registrations.$get({
-					param: { eventId },
-					query: { registrationId: term },
-				}),
+				client.api.events[":eventId"].registrations.$get(
+					{
+						param: { eventId },
+						query: { registrationId: term },
+					},
+					{ headers },
+				),
 			);
 		}
 
@@ -100,13 +111,14 @@ export function EventPage() {
 
 	useEffect(() => {
 		let current = true;
-		client.api.events[":id"]
-			.$get({ param: { id: eventId } })
-			.then(async (res) => {
-				if (!res.ok) throw new Error((await failure(res)).message);
-				if (current) setEvent((await res.json()) as Event);
-			})
-			.catch((e: Error) => current && setLoadError(e.message));
+		(async () => {
+			const res = await client.api.events[":id"].$get(
+				{ param: { id: eventId } },
+				{ headers: await getOrganizerAuthHeaders() },
+			);
+			if (!res.ok) throw new Error((await failure(res)).message);
+			if (current) setEvent((await res.json()) as Event);
+		})().catch((e: Error) => current && setLoadError(e.message));
 		return () => {
 			current = false;
 		};
