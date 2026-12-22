@@ -59,8 +59,8 @@ const reply = (body: unknown, ok = true) =>
 
 const event = {
 	name: "Spring Meetup",
-	startsAt: "2026-12-10T18:30:00+00:00",
-	endsAt: "2026-12-10T20:30:00+00:00",
+	startsAt: "2099-01-15T18:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	revenue: null,
 	timezone: "Europe/London",
 	location: "Community Hall",
@@ -256,6 +256,24 @@ describe("event page attendees", () => {
 		});
 	});
 
+	it("hides Edit once the event has started", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
+		renderPage();
+		await screen.findByText("Ada Lovelace");
+		expect(screen.queryByRole("link", { name: "Edit event" })).toBeNull();
+		expect(screen.getByRole("link", { name: "Promote" })).toBeTruthy();
+		expect(
+			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+	});
+
 	it("is read-only once the event is completed", async () => {
 		api.getEvent.mockImplementation(() =>
 			reply({ ...event, status: "completed" }),
@@ -371,6 +389,13 @@ describe("event page attendees", () => {
 	});
 
 	it("completes an ended event with its revenue and locks the list", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
 		renderPage();
 		await screen.findByText("Ada Lovelace");
 		api.complete.mockImplementation(() =>
@@ -416,6 +441,13 @@ describe("event page attendees", () => {
 	});
 
 	it("shows the server's message when completing fails", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
 		renderPage();
 		await screen.findByText("Ada Lovelace");
 		api.complete.mockImplementation(() =>

@@ -51,12 +51,12 @@ function type(labelText: string | RegExp, value: string) {
 
 function fillRequired() {
 	type(/^Name/, "  Spring Meetup ");
-	type(/^Start date/, "2026-12-04");
+	type(/^Start date/, "2099-01-15");
 	type(/^Start time/, "18:30");
 	type(/^Timezone/, "Europe/London");
 	type(/^Location/, "Library hall");
 	type(/^Expected attendance/, "60");
-	type(/^End date/, "2026-12-04");
+	type(/^End date/, "2099-01-15");
 	type(/^End time/, "20:30");
 	type(/^Registration link/, "https://example.com/register");
 }
@@ -137,8 +137,8 @@ describe("new event page", () => {
 			{
 				json: {
 					name: "Spring Meetup",
-					startsAt: "2026-12-04T18:30:00.000Z",
-					endsAt: "2026-12-04T20:30:00.000Z",
+					startsAt: "2099-01-15T18:30:00.000Z",
+					endsAt: "2099-01-15T20:30:00.000Z",
 					timezone: "Europe/London",
 					location: "Library hall",
 					description: undefined,
@@ -157,7 +157,7 @@ describe("new event page", () => {
 		renderPage();
 		fillRequired();
 		type(/^Timezone/, "America/New_York");
-		type(/^End date/, "2026-12-04");
+		type(/^End date/, "2099-01-15");
 		type(/^End time/, "20:30");
 		type("Format", "hybrid");
 		type("Category", "tech");
@@ -168,8 +168,8 @@ describe("new event page", () => {
 
 		await waitFor(() => expect(api.create).toHaveBeenCalled());
 		expect(api.create.mock.calls[0]?.[0].json).toMatchObject({
-			startsAt: "2026-12-04T23:30:00.000Z",
-			endsAt: "2026-12-05T01:30:00.000Z",
+			startsAt: "2099-01-15T23:30:00.000Z",
+			endsAt: "2099-01-16T01:30:00.000Z",
 			timezone: "America/New_York",
 			format: "hybrid",
 			category: "tech",
@@ -182,7 +182,7 @@ describe("new event page", () => {
 	it("does not send without a registration link", async () => {
 		renderPage();
 		type(/^Name/, "Spring Meetup");
-		type(/^Start date/, "2026-12-04");
+		type(/^Start date/, "2099-01-15");
 		type(/^Start time/, "18:30");
 		type(/^Location/, "Library hall");
 		type(/^Expected attendance/, "60");
@@ -194,7 +194,7 @@ describe("new event page", () => {
 	it("does not send an incomplete end", async () => {
 		renderPage();
 		type(/^Name/, "Spring Meetup");
-		type(/^Start date/, "2026-12-04");
+		type(/^Start date/, "2099-01-15");
 		type(/^Start time/, "18:30");
 		type(/^Location/, "Library hall");
 		type(/^Expected attendance/, "60");
@@ -207,7 +207,7 @@ describe("new event page", () => {
 	it("does not send an incomplete start", async () => {
 		renderPage();
 		type(/^Name/, "Spring Meetup");
-		type(/^Start date/, "2026-12-04");
+		type(/^Start date/, "2099-01-15");
 		submit();
 		expect(await screen.findByText("Enter a start date and time")).toBeTruthy();
 		expect(api.create).not.toHaveBeenCalled();
@@ -236,6 +236,51 @@ describe("new event page", () => {
 		expect(screen.getByText("Invalid URL")).toBeTruthy();
 		expect(screen.getByText("Invalid request")).toBeTruthy();
 		expect(router.state.location.pathname).toBe("/events/new");
+	});
+
+	it.each([
+		["Name", "12345", "Must include a letter"],
+		["Start date", "2020-01-01", "Must be later than now"],
+		["Expected attendance", "0", "Must be at least 1"],
+		["Registration link", "https://g..", "Enter a valid link"],
+	])("does not send when %s is %j", async (field, value, message) => {
+		renderPage();
+		fillRequired();
+		type(new RegExp(`^${field}`), value);
+		submit();
+		expect(await screen.findByText(message)).toBeTruthy();
+		expect(api.create).not.toHaveBeenCalled();
+	});
+
+	it("does not send when the end is less than 30 minutes after the start", async () => {
+		renderPage();
+		fillRequired();
+		type(/^End time/, "18:45");
+		submit();
+		expect(
+			await screen.findByText("Must be at least 30 minutes after the start"),
+		).toBeTruthy();
+		expect(api.create).not.toHaveBeenCalled();
+	});
+
+	it("does not send an online event whose venue is not a link", async () => {
+		renderPage();
+		fillRequired();
+		type("Format", "online");
+		submit();
+		expect(
+			await screen.findByText("An online event needs a valid meeting link"),
+		).toBeTruthy();
+		expect(api.create).not.toHaveBeenCalled();
+	});
+
+	it("sends an online event with a meeting link", async () => {
+		renderPage();
+		fillRequired();
+		type("Format", "online");
+		type(/^Location/, "https://zoom.us/j/123456");
+		submit();
+		await waitFor(() => expect(api.create).toHaveBeenCalled());
 	});
 
 	it("goes back to the list on Cancel", () => {

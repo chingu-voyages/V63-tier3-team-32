@@ -38,6 +38,8 @@ topic, majority vote).
 | 28 | 2026-12-05 | Server access to events | Act as the Organizer (their token, RLS applies) · secret key with checks in code | The server verifies the Supabase access token and queries with the publishable key as that Organizer | The database enforces who sees what; guests need no special case (#33) |
 | 29 | 2026-12-05 | Route tests with a database | Local Supabase · mock the client | Events route tests run against a local Supabase, in CI too | Tests row-level security for real (#33) |
 | 30 | 2026-12-05 | Publishing and editing events (extends row 18) | — | `PATCH` with `status: upcoming` publishes a draft and needs start, end and location. Published events cannot clear their end. Completed events stay editable | Matches the database rule for leaving draft (#55) |
+| 31 | 2026-12-23 | Editing after an event starts (supersedes the editing part of row 30) | Keep completed events editable · lock details once the event starts | Event details cannot be changed once the event has started, or once it is completed. Attendees, check-in, completion and revenue are unchanged. A new or changed start must be later than now | Stops changes after the event is under way. Announcements can come later |
+| 32 | 2026-12-23 | Venue for online events | Any text · require a link | The location of an online event must be a valid `http(s)` link with no other text. In-person and hybrid events accept any text | Attendees of an online event need somewhere to join |
 
 ## API endpoints (agreed 2026-11-25)
 

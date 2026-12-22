@@ -13,8 +13,8 @@ type Attendee = {
 
 const event = {
 	name: "Spring Meetup",
-	startsAt: "2026-12-10T18:30:00+00:00",
-	endsAt: "2026-12-10T20:30:00+00:00",
+	startsAt: "2099-01-15T18:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 80,
 	timezone: "Europe/London",
@@ -284,7 +284,7 @@ describe("PATCH /registrations/:registrationId", () => {
 	it("rejects an empty change, a bad value and checked-in changes", async () => {
 		const added = await addAttendee(organizer, eventId, { name: "Ken" });
 		const path = `${base()}/${added.registrationId}`;
-		for (const body of [{}, { name: " " }, { checkedInAt: "2026-12-10" }]) {
+		for (const body of [{}, { name: " " }, { checkedInAt: "2099-01-15" }]) {
 			const res = await request(organizer, "PATCH", path, body);
 			expect(res.status).toBe(400);
 		}
@@ -314,7 +314,7 @@ describe("a completed event", () => {
 		);
 		const { error } = await admin
 			.from("events")
-			.update({ status: "completed", ends_at: "2026-12-10T20:30:00+00:00" })
+			.update({ status: "completed", ends_at: "2099-01-15T20:30:00+00:00" })
 			.eq("id", id);
 		expect(error).toBeNull();
 
@@ -467,7 +467,7 @@ describe("check-in", () => {
 		);
 		const { error } = await admin
 			.from("events")
-			.update({ status: "completed", ends_at: "2026-12-10T20:30:00+00:00" })
+			.update({ status: "completed", ends_at: "2099-01-15T20:30:00+00:00" })
 			.eq("id", id);
 		expect(error).toBeNull();
 

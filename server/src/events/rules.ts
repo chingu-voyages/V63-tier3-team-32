@@ -1,9 +1,37 @@
 import type { Tables } from "@event-planner/db-types";
-import {
-	END_BEFORE_START,
-	endsAfterStart,
-	type UpdateEvent,
-} from "./schemas.js";
+import { hasStarted, timeErrors, venueError } from "@event-planner/event-rules";
+import type { UpdateEvent } from "./schemas.js";
+
+const DETAIL_FIELDS = [
+	"name",
+	"startsAt",
+	"endsAt",
+	"timezone",
+	"location",
+	"description",
+	"category",
+	"format",
+	"targetAttendance",
+	"ticketPrice",
+	"registrationLink",
+] as const;
+
+export function eventLocked(
+	current: Tables<"events">,
+	now = new Date(),
+): string | null {
+	if (current.status === "completed") {
+		return "This event is completed and cannot be edited";
+	}
+	if (hasStarted(current.starts_at, now)) {
+		return "This event has started and cannot be edited";
+	}
+	return null;
+}
+
+export function changesDetails(changes: UpdateEvent) {
+	return DETAIL_FIELDS.some((field) => changes[field] !== undefined);
+}
 
 // Rules that depend on the stored event as well as the changes. Returns one
 // message per offending field, or null if the update is allowed.
@@ -15,6 +43,7 @@ export function checkUpdate(
 	const startsAt = changes.startsAt ?? current.starts_at;
 	const endsAt =
 		changes.endsAt === undefined ? current.ends_at : changes.endsAt;
+	const timezone = changes.timezone ?? current.timezone;
 	const publishing =
 		changes.status === "upcoming" && current.status === "draft";
 
@@ -36,10 +65,25 @@ export function checkUpdate(
 		errors.endsAt = "A published event needs an end";
 	}
 
-	const timesChanged =
-		changes.startsAt !== undefined || changes.endsAt !== undefined;
-	if (timesChanged && startsAt && endsAt && !endsAfterStart(startsAt, endsAt)) {
-		errors.endsAt = END_BEFORE_START;
+	// The stored value fills in whichever of format and location was not sent.
+	if (
+		changes.format !== undefined ||
+		changes.location !== undefined ||
+		publishing
+	) {
+		const venue = venueError(
+			changes.format ?? current.format,
+			changes.location ?? current.location,
+		);
+		if (venue) errors.location = venue;
+	}
+
+	const timesSent =
+		changes.startsAt !== undefined ||
+		changes.endsAt !== undefined ||
+		changes.timezone !== undefined;
+	if (timesSent) {
+		Object.assign(errors, timeErrors({ startsAt, endsAt, timezone }));
 	}
 
 	return Object.keys(errors).length > 0 ? errors : null;
