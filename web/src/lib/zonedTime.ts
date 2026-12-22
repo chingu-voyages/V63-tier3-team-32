@@ -36,3 +36,24 @@ export function zonedToIso(date: string, time: string, timeZone: string) {
 	const guess = wall - offsetAt(wall);
 	return new Date(wall - offsetAt(guess)).toISOString();
 }
+
+// The wall clock in `timeZone` at instant `iso`, as date (YYYY-MM-DD) and
+// time (HH:mm) for date and time inputs.
+export function isoToZonedParts(iso: string, timeZone: string) {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		hourCycle: "h23",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+	}).formatToParts(new Date(iso));
+	const part = (type: Intl.DateTimeFormatPartTypes) =>
+		parts.find((p) => p.type === type)?.value ?? "";
+	const hour = part("hour") === "24" ? "00" : part("hour");
+	return {
+		date: `${part("year")}-${part("month")}-${part("day")}`,
+		time: `${hour.padStart(2, "0")}:${part("minute").padStart(2, "0")}`,
+	};
+}

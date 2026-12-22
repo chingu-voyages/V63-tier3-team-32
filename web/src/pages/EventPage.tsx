@@ -210,6 +210,12 @@ export function EventPage() {
 			{event && (
 				<p>
 					<Link to={`/events/${eventId}/promote`}>Promote</Link>
+					{event.status !== "completed" && (
+						<>
+							{" · "}
+							<Link to={`/events/${eventId}/edit`}>Edit event</Link>
+						</>
+					)}
 				</p>
 			)}
 

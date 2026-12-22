@@ -111,6 +111,9 @@ describe("event page attendees", () => {
 			screen.getByRole("link", { name: "Promote" }).getAttribute("href"),
 		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote");
 		expect(
+			screen.getByRole("link", { name: "Edit event" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/edit");
+		expect(
 			screen.getByRole("heading", {
 				name: "Attendees (2) · 1 checked in",
 			}),
@@ -260,6 +263,7 @@ describe("event page attendees", () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
 		await screen.findByText(/read-only/);
+		expect(screen.queryByRole("link", { name: "Edit event" })).toBeNull();
 		expect(
 			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
 				.disabled,
