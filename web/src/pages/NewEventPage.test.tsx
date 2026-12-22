@@ -12,7 +12,16 @@ import { routes } from "../routes";
 const api = vi.hoisted(() => ({ create: vi.fn() }));
 
 vi.mock("../api", () => ({
-	client: { api: { events: { $post: api.create, $get: vi.fn() } } },
+	client: {
+		api: {
+			events: {
+				$post: api.create,
+				$get: vi.fn(),
+				":id": { $get: vi.fn(), $patch: vi.fn() },
+				":eventId": { registrations: { $get: vi.fn() } },
+			},
+		},
+	},
 }));
 
 vi.mock("../supabase", () => ({
