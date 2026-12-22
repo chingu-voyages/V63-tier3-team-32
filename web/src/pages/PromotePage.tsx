@@ -72,7 +72,9 @@ function usePromoBrief(eventId: string) {
 			setLoadMessage(null);
 
 			setEventInformation(null);
-			setLoadedPreferences(defaultForm());
+			// Only a saved brief should populate loadedPreferences (and remount
+			// dropdowns). Defaults already live in the form state.
+			setLoadedPreferences(null);
 
 			try {
 				const eventInformationResult = await fetchEventInformation(eventId);
@@ -88,12 +90,10 @@ function usePromoBrief(eventId: string) {
 				if (preferenceResult.status === "unauthorized") {
 					setLoadStatus("error");
 					setLoadMessage("Sign in required to load or save a promo brief.");
-					setLoadedPreferences(defaultForm());
 					return;
 				}
 
 				if (preferenceResult.status === "none") {
-					setLoadedPreferences(defaultForm());
 					setLoadStatus("ready");
 					return;
 				}
@@ -101,7 +101,6 @@ function usePromoBrief(eventId: string) {
 				if (preferenceResult.status === "error") {
 					setLoadStatus("error");
 					setLoadMessage(preferenceResult.message);
-					setLoadedPreferences(defaultForm());
 					return;
 				}
 
@@ -114,7 +113,6 @@ function usePromoBrief(eventId: string) {
 
 				setLoadStatus("error");
 				setLoadMessage("Could not load the promo brief.");
-				setLoadedPreferences(defaultForm());
 			}
 		}
 
@@ -165,6 +163,13 @@ export function PromotePage() {
 		setForm(preferences);
 		setFormRevision((revision) => revision + 1);
 	}
+
+	useEffect(() => {
+		if (loadStatus === "loading") {
+			setForm(defaultForm());
+			setFormRevision((revision) => revision + 1);
+		}
+	}, [loadStatus]);
 
 	useEffect(() => {
 		if (loadedPreferences) {
