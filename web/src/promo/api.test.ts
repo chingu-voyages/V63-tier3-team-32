@@ -33,6 +33,7 @@ vi.mock("../supabase", () => ({
 import {
 	fetchEventInformation,
 	generatePromotion,
+	revisePromotion,
 	toEventInformation,
 } from "./api";
 
@@ -178,7 +179,10 @@ describe("generatePromotion", () => {
 			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toEqual({ status: "generated", draft });
 		expect(postPromotion).toHaveBeenCalledWith(
-			{ param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				json: {},
+			},
 			authHeaders,
 		);
 	});
@@ -212,7 +216,7 @@ describe("generatePromotion", () => {
 				{
 					error: {
 						code: "draft_generation_failed",
-						message: "Could not generate the promotion draft. Retry.",
+						message: "Model output is not valid JSON",
 					},
 				},
 				502,
@@ -223,7 +227,73 @@ describe("generatePromotion", () => {
 			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toEqual({
 			status: "error",
-			message: "Could not generate the promotion draft. Retry.",
+			message: "Model output is not valid JSON",
+		});
+	});
+});
+
+describe("revisePromotion", () => {
+	beforeEach(() => {
+		postPromotion.mockReset();
+	});
+
+	it("POSTs the revision body and returns the three draft fields", async () => {
+		const draft = {
+			emailSubject: "Join Spring Meetup",
+			emailBody: "Come to Community Hall.",
+			socialCaption: "See you there",
+		};
+		const revised = {
+			emailSubject: "Spring Meetup this week",
+			emailBody: "Drop by Community Hall.",
+			socialCaption: "See you soon",
+		};
+		postPromotion.mockResolvedValue(jsonResponse(revised));
+
+		const revisionRequest = {
+			draft,
+			revisionInstruction: "Make it shorter and friendlier",
+			revisionsRemaining: 3 as const,
+		};
+
+		await expect(
+			revisePromotion("16fd2706-8baf-433b-82eb-8c7fada847da", revisionRequest),
+		).resolves.toEqual({ status: "revised", draft: revised });
+		expect(postPromotion).toHaveBeenCalledWith(
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				json: revisionRequest,
+			},
+			authHeaders,
+		);
+	});
+
+	it("maps a 405 revision limit to not_allowed", async () => {
+		postPromotion.mockResolvedValue(
+			jsonResponse(
+				{
+					error: {
+						code: "not_allowed",
+						message: "Revision limit reached.",
+					},
+				},
+				405,
+			),
+		);
+
+		await expect(
+			revisePromotion("16fd2706-8baf-433b-82eb-8c7fada847da", {
+				draft: {
+					emailSubject: "Join Spring Meetup",
+					emailBody: "Come to Community Hall.",
+					socialCaption: "See you there",
+				},
+				revisionInstruction: "Shorter",
+				revisionsRemaining: 0,
+			}),
+		).resolves.toEqual({
+			status: "not_allowed",
+			message: "Revision limit reached.",
 		});
 	});
 });

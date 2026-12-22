@@ -1,4 +1,4 @@
-/** Saved preference fields for AI event promotion copy (promo-brief API). */
+/** Saved preference fields for the promo brief. */
 export type EventPromotionPreferenceForm = {
 	promoDate: string;
 	audience: string;
@@ -23,6 +23,21 @@ export type PromoDraft = {
 	emailSubject: string;
 	emailBody: string;
 	socialCaption: string;
+};
+
+/** Remaining AI revisions the organiser still has after generate (starts at 3). */
+export type RevisionsRemaining = 0 | 1 | 2 | 3;
+
+export const MAX_REVISIONS: RevisionsRemaining = 3;
+
+/**
+ * JSON body for POST /api/events/:eventId/promotions when revising a draft.
+ * Initial generation sends `{}` on the same endpoint.
+ */
+export type RevisionRequest = {
+	draft: PromoDraft;
+	revisionInstruction: string;
+	revisionsRemaining: RevisionsRemaining;
 };
 
 // UI presets for the promo brief form. API fields stay free-text strings.

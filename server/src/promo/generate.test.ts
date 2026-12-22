@@ -16,13 +16,14 @@ import {
 	generatePromoDraft,
 	generatePromoDraftForEvent,
 	PromoDetailsMissingError,
-	PromoGenerationError,
 } from "./generate.js";
 import { getEventPromotionDetails } from "./mapping.js";
 import {
+	buildRevisionUserPrompt,
 	buildUserPrompt,
 	formatLocalDateTime,
 	PROMO_DRAFT_SYSTEM_PROMPT,
+	PROMO_REVISION_SYSTEM_PROMPT,
 } from "./prompt.js";
 
 const START = formatLocalDateTime("2026-04-10T18:00:00+00:00", "Europe/London");
@@ -160,9 +161,10 @@ describe("generatePromoDraft", () => {
 			incompleteDetails: null,
 		});
 
-		await expect(generatePromoDraft(generationInput())).rejects.toBeInstanceOf(
-			PromoGenerationError,
-		);
+		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "invalid_json",
+		});
 	});
 
 	it("throws PromoGenerationError when keys are missing", async () => {
@@ -171,9 +173,10 @@ describe("generatePromoDraft", () => {
 			incompleteDetails: null,
 		});
 
-		await expect(generatePromoDraft(generationInput())).rejects.toBeInstanceOf(
-			PromoGenerationError,
-		);
+		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "schema",
+		});
 	});
 
 	it("throws PromoGenerationError for empty strings", async () => {
@@ -186,9 +189,10 @@ describe("generatePromoDraft", () => {
 			incompleteDetails: null,
 		});
 
-		await expect(generatePromoDraft(generationInput())).rejects.toBeInstanceOf(
-			PromoGenerationError,
-		);
+		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "schema",
+		});
 	});
 
 	it("throws PromoGenerationError when the draft omits the registration link", async () => {
@@ -197,9 +201,56 @@ describe("generatePromoDraft", () => {
 			incompleteDetails: null,
 		});
 
-		await expect(generatePromoDraft(generationInput())).rejects.toBeInstanceOf(
-			PromoGenerationError,
-		);
+		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "missing_details",
+		});
+	});
+
+	it("sends the revision prompt when revision args are present", async () => {
+		const input = generationInput();
+		const revision = {
+			draft: VALID_DRAFT,
+			revisionInstruction: "Make it shorter",
+		};
+		getModelResponse.mockResolvedValueOnce({
+			modelOutput: VALID_JSON,
+			incompleteDetails: null,
+		});
+
+		await generatePromoDraft(input, revision);
+
+		expect(mockedGetModelResponse).toHaveBeenCalledTimes(1);
+		expect(mockedGetModelResponse).toHaveBeenCalledWith({
+			userInput: buildRevisionUserPrompt(
+				input,
+				revision.draft,
+				revision.revisionInstruction,
+			),
+			systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
+		});
+		const userInput = getModelResponse.mock.calls[0]?.[0]?.userInput as string;
+		expect(userInput).toContain(revision.revisionInstruction);
+		expect(userInput).toContain(JSON.stringify(VALID_DRAFT));
+		expect(userInput).toContain("Community Hall");
+		expect(userInput).toContain("https://example.com/register");
+	});
+
+	it("still rejects a revision draft that omits required event details", async () => {
+		getModelResponse.mockResolvedValueOnce({
+			modelOutput: JSON.stringify(DRAFT_WITHOUT_LINK),
+			incompleteDetails: null,
+		});
+
+		await expect(
+			generatePromoDraft(generationInput(), {
+				draft: VALID_DRAFT,
+				revisionInstruction: "Make it shorter",
+			}),
+		).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "missing_details",
+		});
 	});
 
 	it("accepts a draft that includes location, link, and formatted date and time", async () => {
@@ -259,5 +310,24 @@ describe("generatePromoDraftForEvent", () => {
 		expect(userInput).toContain(
 			`Call to action: ${DEFAULT_PROMO_PREFERENCES.callToAction}`,
 		);
+	});
+
+	it("does not call the LLM on revision when event details are missing", async () => {
+		const db = mockDb({
+			event: event({
+				starts_at: null,
+				ends_at: null,
+				registration_link: null,
+			}),
+			brief: brief(),
+		});
+
+		await expect(
+			generatePromoDraftForEvent(db, event().id, {
+				draft: VALID_DRAFT,
+				revisionInstruction: "Make it shorter",
+			}),
+		).rejects.toBeInstanceOf(PromoDetailsMissingError);
+		expect(getModelResponse).not.toHaveBeenCalled();
 	});
 });

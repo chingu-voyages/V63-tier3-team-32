@@ -51,6 +51,36 @@ export const PromoDraftOutputSchema = z.object({
 
 export type PromoDraftOutput = z.infer<typeof PromoDraftOutputSchema>;
 
+export const RevisePromoDraftRequestSchema = z.strictObject({
+	draft: PromoDraftOutputSchema,
+	revisionInstruction: requiredText(500),
+	revisionsRemaining: z.union([
+		z.literal(0),
+		z.literal(1),
+		z.literal(2),
+		z.literal(3),
+	]),
+});
+
+export type RevisePromoDraftRequest = z.infer<
+	typeof RevisePromoDraftRequestSchema
+>;
+
+/** Empty body for initial draft generation on POST /promotions. */
+export const GeneratePromoDraftRequestSchema = z.strictObject({});
+
+/**
+ * POST /api/events/:eventId/promotions accepts either:
+ * - `{}` for initial generation, or
+ * - a revision request with draft + instruction + remaining count.
+ */
+export const PostPromoDraftRequestSchema = z.union([
+	RevisePromoDraftRequestSchema,
+	GeneratePromoDraftRequestSchema,
+]);
+
+export type PostPromoDraftRequest = z.infer<typeof PostPromoDraftRequestSchema>;
+
 // Used when generation runs without a saved brief. promoDate is set in mapping.
 export const DEFAULT_PROMO_PREFERENCES = {
 	audience: "General Public & Communities",

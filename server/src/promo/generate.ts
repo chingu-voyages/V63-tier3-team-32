@@ -7,17 +7,36 @@ import {
 	verifyDraftGenerationInputDetails,
 } from "./mapping.js";
 import {
+	buildRevisionUserPrompt,
 	buildUserPrompt,
 	formatLocalDateTime,
 	PROMO_DRAFT_SYSTEM_PROMPT,
+	PROMO_REVISION_SYSTEM_PROMPT,
 } from "./prompt.js";
 import { type PromoDraftOutput, PromoDraftOutputSchema } from "./schemas.js";
 
-/** Thrown when model text is not valid JSON or fails PromoDraftOutputSchema. */
+export type PromoDraftRevision = {
+	draft: PromoDraftOutput;
+	revisionInstruction: string;
+};
+
+export type PromoGenerationReason =
+	| "invalid_json"
+	| "schema"
+	| "missing_details";
+
+/** Thrown when model text is not valid JSON, fails schema, or drops event details. */
 export class PromoGenerationError extends Error {
-	constructor(message: string, options?: { cause?: unknown }) {
+	readonly reason: PromoGenerationReason;
+
+	constructor(
+		reason: PromoGenerationReason,
+		message: string,
+		options?: { cause?: unknown },
+	) {
 		super(message, options);
-		this.name = "PromoDraftOutputError";
+		this.name = "PromoGenerationError";
+		this.reason = reason;
 	}
 }
 
@@ -53,16 +72,20 @@ export function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
 	try {
 		parsed = JSON.parse(stripMarkdownFences(modelOutput));
 	} catch (cause) {
-		throw new PromoGenerationError("Model output is not valid JSON", {
-			cause,
-		});
+		throw new PromoGenerationError(
+			"invalid_json",
+			"Model output is not valid JSON",
+			{ cause },
+		);
 	}
 
 	const result = PromoDraftOutputSchema.safeParse(parsed);
 	if (!result.success) {
-		throw new PromoGenerationError("Model output failed promo draft schema", {
-			cause: result.error,
-		});
+		throw new PromoGenerationError(
+			"schema",
+			"Model output failed promo draft schema",
+			{ cause: result.error },
+		);
 	}
 	return result.data;
 }
@@ -88,18 +111,31 @@ export function hasEventDetails(
 	);
 	if (missing.length > 0) {
 		throw new PromoGenerationError(
-			"Model output omitted or changed required event details",
+			"missing_details",
+			"The model response has missing event details",
 		);
 	}
 }
 
 export async function generatePromoDraft(
 	input: EventPromotionDetails,
+	revision?: PromoDraftRevision,
 ): Promise<PromoDraftOutput> {
-	const { modelOutput } = await getModelResponse({
-		userInput: buildUserPrompt(input),
-		systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
-	});
+	const { modelOutput } = await getModelResponse(
+		revision
+			? {
+					userInput: buildRevisionUserPrompt(
+						input,
+						revision.draft,
+						revision.revisionInstruction,
+					),
+					systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
+				}
+			: {
+					userInput: buildUserPrompt(input),
+					systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
+				},
+	);
 	const draft = parsePromoDraftOutput(modelOutput);
 	hasEventDetails(draft, input);
 	return draft;
@@ -108,6 +144,7 @@ export async function generatePromoDraft(
 export async function generatePromoDraftForEvent(
 	db: SupabaseClient<Database>,
 	eventId: string,
+	revision?: PromoDraftRevision,
 ): Promise<PromoDraftOutput> {
 	const { data: event, error: eventError } = await db
 		.from("events")
@@ -133,5 +170,6 @@ export async function generatePromoDraftForEvent(
 
 	return generatePromoDraft(
 		getEventPromotionDetails(event, promo_brief_details),
+		revision,
 	);
 }

@@ -14,6 +14,7 @@ const promoApi = vi.hoisted(() => ({
 	fetchPreferences: vi.fn(),
 	savePreferences: vi.fn(),
 	generatePromotion: vi.fn(),
+	revisePromotion: vi.fn(),
 }));
 
 vi.mock("../promo/api", () => ({
@@ -21,6 +22,7 @@ vi.mock("../promo/api", () => ({
 	fetchPreferences: promoApi.fetchPreferences,
 	savePreferences: promoApi.savePreferences,
 	generatePromotion: promoApi.generatePromotion,
+	revisePromotion: promoApi.revisePromotion,
 }));
 
 const eventInformation = {
@@ -43,6 +45,12 @@ const generatedDraft = {
 	emailSubject: "Join Spring Meetup",
 	emailBody: "Come to Community Hall and register.",
 	socialCaption: "Spring Meetup is coming.",
+};
+
+const revisedDraft = {
+	emailSubject: "Spring Meetup this Saturday",
+	emailBody: "Drop in at Community Hall and register.",
+	socialCaption: "Come along to Spring Meetup.",
 };
 
 const defaultPreferences = {
@@ -76,6 +84,10 @@ beforeEach(() => {
 	promoApi.generatePromotion.mockResolvedValue({
 		status: "generated",
 		draft: generatedDraft,
+	});
+	promoApi.revisePromotion.mockResolvedValue({
+		status: "revised",
+		draft: revisedDraft,
 	});
 });
 
@@ -305,5 +317,96 @@ describe("promote page generate", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
 		expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
+	});
+});
+
+async function generateReadyDraft() {
+	promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+	await renderPage();
+	fillCallToAction();
+	fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+	expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
+}
+
+function fillRevisionInstruction(value = "Make it shorter and friendlier") {
+	fireEvent.change(screen.getByLabelText("Revision instructions"), {
+		target: { value },
+	});
+}
+
+describe("promote page revise", () => {
+	it("shows revision UI after a draft is generated", async () => {
+		await generateReadyDraft();
+
+		expect(screen.getByLabelText("Revision instructions")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Shorter" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Friendlier" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Revise" })).toBeTruthy();
+		expect(screen.getByText("3 revisions left")).toBeTruthy();
+		expect(
+			(screen.getByRole("button", { name: "Revise" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+	});
+
+	it("revises the three draft texts and decrements remaining revisions", async () => {
+		await generateReadyDraft();
+		fillRevisionInstruction("Make it shorter");
+		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+
+		expect(await screen.findByText("Spring Meetup this Saturday")).toBeTruthy();
+		expect(
+			screen.getByText("Drop in at Community Hall and register."),
+		).toBeTruthy();
+		expect(screen.getByText("Come along to Spring Meetup.")).toBeTruthy();
+		expect(screen.getByText("2 revisions left")).toBeTruthy();
+		expect(promoApi.revisePromotion).toHaveBeenCalledWith(
+			"16fd2706-8baf-433b-82eb-8c7fada847da",
+			{
+				draft: generatedDraft,
+				revisionInstruction: "Make it shorter",
+				revisionsRemaining: 3,
+			},
+		);
+	});
+
+	it("disables Revise when no revisions remain", async () => {
+		await generateReadyDraft();
+
+		for (const remaining of [3, 2, 1] as const) {
+			fillRevisionInstruction(`Revise with ${remaining} left`);
+			fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+			await waitFor(() => {
+				expect(promoApi.revisePromotion).toHaveBeenCalledTimes(4 - remaining);
+			});
+		}
+
+		expect(await screen.findByText("0 revisions left")).toBeTruthy();
+		fillRevisionInstruction("Try again anyway");
+		expect(
+			(screen.getByRole("button", { name: "Revise" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+		expect(promoApi.revisePromotion).toHaveBeenCalledTimes(3);
+	});
+
+	it("resets remaining revisions to 3 on a new Generate", async () => {
+		await generateReadyDraft();
+		fillRevisionInstruction("Friendlier");
+		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+		expect(await screen.findByText("2 revisions left")).toBeTruthy();
+
+		promoApi.generatePromotion.mockResolvedValueOnce({
+			status: "generated",
+			draft: generatedDraft,
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+		expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
+		expect(screen.getByText("3 revisions left")).toBeTruthy();
+		expect(screen.getByLabelText("Revision instructions")).toHaveProperty(
+			"value",
+			"",
+		);
 	});
 });
