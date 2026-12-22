@@ -55,7 +55,13 @@ export function Dropdown({
 				onChange={(event) => {
 					const next = event.target.value;
 					setChoice(next);
-					onChange(next === otherOption ? custom : next);
+					// Avoid pushing "" into the parent when Other is first selected;
+					// an empty value remounts as the first preset.
+					if (next === otherOption) {
+						if (custom) onChange(custom);
+						return;
+					}
+					onChange(next);
 				}}
 				aria-invalid={Boolean(error)}
 			>

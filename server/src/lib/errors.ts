@@ -4,10 +4,11 @@ export type ErrorCode =
 	| "validation_error"
 	| "unauthorized"
 	| "not_found"
+	| "not_allowed"
 	| "conflict"
 	| "draft_generation_failed";
 
-export function apiError<S extends 400 | 401 | 404 | 409 | 502>(
+export function apiError<S extends 400 | 401 | 404 | 405 | 409 | 502>(
 	c: Context,
 	status: S,
 	code: ErrorCode,

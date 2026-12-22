@@ -3,7 +3,12 @@ import type {
 	IncompleteDetails,
 	OpenResponsesResult,
 } from "@openrouter/sdk/models";
-import { ModelCallError, mapFailedResponse } from "./errors.js";
+import {
+	ModelCallError,
+	mapEmptyResponse,
+	mapFailedResponse,
+	mapThrownError,
+} from "./errors.js";
 
 /** Per-request HTTP timeout for OpenRouter calls. */
 const REQUEST_TIMEOUT_SECONDS = 30;
@@ -12,7 +17,7 @@ const REQUEST_TIMEOUT_SECONDS = 30;
 const RETRY_CODES = ["408", "429", "5XX"];
 
 /** Default OpenRouter model slug. Swap here (or set OPENROUTER_MODEL) to change the model. */
-export const DEFAULT_MODEL = "liquid/lfm-3-1.7b:free";
+export const DEFAULT_MODEL = "openai/gpt-oss-20b";
 
 /** Default invite-copy system prompt when the caller does not pass one. */
 export const DEFAULT_SYSTEM_PROMPT =
@@ -111,34 +116,40 @@ export async function getModelResponse({
 	systemPrompt: requestedSystemPrompt,
 }: ModelRequest): Promise<ModelResponse> {
 	const openRouter = getOpenRouterClient();
-	const model = getModel(requestedModel);
+	const primaryModel = getModel(requestedModel);
+	const models = [
+		primaryModel,
+		"z-ai/glm-5.3:free",
+		"meta-llama/llama-3.1-8b-instruct",
+	];
 	const instructions = getSystemPrompt(requestedSystemPrompt);
 
-	const response: OpenResponsesResult = await openRouter.responses.send(
-		{
-			responsesRequest: {
-				model,
-				input: userInput,
-				instructions,
+	try {
+		const response: OpenResponsesResult = await openRouter.responses.send(
+			{
+				responsesRequest: {
+					models,
+					input: userInput,
+					instructions,
+				},
 			},
-		},
-		{ retryCodes: RETRY_CODES },
-	);
-
-	if (response.status !== "completed") {
-		throw mapFailedResponse(response);
-	}
-
-	const text = getTextfromResponse(response);
-	if (!text) {
-		throw new ModelCallError(
-			"empty_response",
-			`OpenRouter marked the response completed but returned no text. Model: ${model}. Retry or switch models.`,
+			{ retryCodes: RETRY_CODES },
 		);
-	}
 
-	return {
-		modelOutput: text,
-		incompleteDetails: response.incompleteDetails ?? null,
-	};
+		if (response.status !== "completed") {
+			throw mapFailedResponse(response);
+		}
+
+		const text = getTextfromResponse(response);
+		if (!text) {
+			throw mapEmptyResponse(response.model ?? primaryModel);
+		}
+
+		return {
+			modelOutput: text,
+			incompleteDetails: response.incompleteDetails ?? null,
+		};
+	} catch (error) {
+		throw mapThrownError(error, primaryModel);
+	}
 }

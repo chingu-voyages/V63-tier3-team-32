@@ -1,4 +1,9 @@
 import type { OpenResponsesResult } from "@openrouter/sdk/models";
+import {
+	ConnectionError,
+	OpenRouterError,
+	RequestTimeoutError,
+} from "@openrouter/sdk/models/errors";
 
 /**
  * Client-facing codes. The five main codes use OpenRouter's errorType strings;
@@ -14,8 +19,8 @@ export type ClientErrorCode =
 	| "server";
 
 /**
- * Thrown when the API key is missing, the body is not completed, or a
- * completed body has no text. SDK throws are not wrapped.
+ * Thrown when the API key is missing, the body is not completed, a completed
+ * body has no text, or the OpenRouter SDK throws.
  */
 export class ModelCallError extends Error {
 	readonly code: ClientErrorCode;
@@ -119,4 +124,59 @@ export function mapFailedResponse(
 	const cause = providerError ?? undefined;
 
 	return modelCallError(codeFromErrorType(errorType), details, cause);
+}
+
+/** Completed HTTP 200 body with no assistant text. */
+export function mapEmptyResponse(model?: string): ModelCallError {
+	return modelCallError("empty_response", { model });
+}
+
+function codeFromHttpStatus(statusCode: number): ClientErrorCode {
+	if (statusCode === 401 || statusCode === 403) return "authentication";
+	if (statusCode === 402) return "payment_required";
+	if (statusCode === 408) return "provider_unavailable";
+	if (statusCode === 422) return "unprocessable";
+	if (statusCode === 429) return "rate_limit_exceeded";
+	if (statusCode >= 500) return "provider_unavailable";
+	return "server";
+}
+
+/**
+ * Maps SDK HTTP, timeout, and connection throws to ModelCallError.
+ * Leaves an existing ModelCallError unchanged.
+ */
+export function mapThrownError(error: unknown, model?: string): ModelCallError {
+	if (error instanceof ModelCallError) return error;
+
+	if (error instanceof OpenRouterError) {
+		return modelCallError(
+			codeFromHttpStatus(error.statusCode),
+			{
+				providerMessage: error.message,
+				errorType: `http_${error.statusCode}`,
+				model,
+			},
+			error,
+		);
+	}
+
+	if (error instanceof RequestTimeoutError) {
+		return modelCallError(
+			"provider_unavailable",
+			{ providerMessage: error.message, errorType: "timeout", model },
+			error,
+		);
+	}
+
+	if (error instanceof ConnectionError) {
+		return modelCallError(
+			"provider_unavailable",
+			{ providerMessage: error.message, errorType: "connection", model },
+			error,
+		);
+	}
+
+	const providerMessage =
+		error instanceof Error ? error.message : String(error);
+	return modelCallError("server", { providerMessage, model }, error);
 }

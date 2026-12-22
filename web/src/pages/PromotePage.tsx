@@ -4,6 +4,7 @@ import {
 	fetchEventInformation,
 	fetchPreferences,
 	generatePromotion,
+	revisePromotion,
 	savePreferences,
 } from "../promo/api";
 import { Dropdown } from "../promo/Dropdown";
@@ -13,11 +14,13 @@ import {
 	DEFAULT_TONE,
 	type EventInformation,
 	type EventPromotionPreferenceForm,
+	MAX_REVISIONS,
 	OTHER_OPTION,
 	PROMO_AUDIENCES,
 	PROMO_PURPOSES,
 	PROMO_TONES,
 	type PromoDraft,
+	type RevisionsRemaining,
 } from "../promo/types";
 
 type LoadStatus = "loading" | "ready" | "error";
@@ -69,7 +72,9 @@ function usePromoBrief(eventId: string) {
 			setLoadMessage(null);
 
 			setEventInformation(null);
-			setLoadedPreferences(defaultForm());
+			// Only a saved brief should populate loadedPreferences (and remount
+			// dropdowns). Defaults already live in the form state.
+			setLoadedPreferences(null);
 
 			try {
 				const eventInformationResult = await fetchEventInformation(eventId);
@@ -85,12 +90,10 @@ function usePromoBrief(eventId: string) {
 				if (preferenceResult.status === "unauthorized") {
 					setLoadStatus("error");
 					setLoadMessage("Sign in required to load or save a promo brief.");
-					setLoadedPreferences(defaultForm());
 					return;
 				}
 
 				if (preferenceResult.status === "none") {
-					setLoadedPreferences(defaultForm());
 					setLoadStatus("ready");
 					return;
 				}
@@ -98,7 +101,6 @@ function usePromoBrief(eventId: string) {
 				if (preferenceResult.status === "error") {
 					setLoadStatus("error");
 					setLoadMessage(preferenceResult.message);
-					setLoadedPreferences(defaultForm());
 					return;
 				}
 
@@ -111,7 +113,6 @@ function usePromoBrief(eventId: string) {
 
 				setLoadStatus("error");
 				setLoadMessage("Could not load the promo brief.");
-				setLoadedPreferences(defaultForm());
 			}
 		}
 
@@ -148,6 +149,13 @@ export function PromotePage() {
 	>("idle");
 	const [generateMessage, setGenerateMessage] = useState<string | null>(null);
 	const [draft, setDraft] = useState<PromoDraft | null>(null);
+	const [revisionsRemaining, setRevisionsRemaining] =
+		useState<RevisionsRemaining>(MAX_REVISIONS);
+	const [revisionInstruction, setRevisionInstruction] = useState("");
+	const [reviseState, setReviseState] = useState<"idle" | "revising" | "error">(
+		"idle",
+	);
+	const [reviseMessage, setReviseMessage] = useState<string | null>(null);
 
 	function applyEventPromotionPreferencesToForm(
 		preferences: EventPromotionPreferenceForm,
@@ -155,6 +163,13 @@ export function PromotePage() {
 		setForm(preferences);
 		setFormRevision((revision) => revision + 1);
 	}
+
+	useEffect(() => {
+		if (loadStatus === "loading") {
+			setForm(defaultForm());
+			setFormRevision((revision) => revision + 1);
+		}
+	}, [loadStatus]);
 
 	useEffect(() => {
 		if (loadedPreferences) {
@@ -230,11 +245,25 @@ export function PromotePage() {
 
 	const eventDisplayName = eventInformation?.name ?? "Event";
 	const missingEventDetails = getMissingEventDetails(eventInformation);
+	const draftBusy =
+		generateState === "generating" || reviseState === "revising";
+
 	const generateBlocked =
 		loadStatus !== "ready" ||
 		missingEventDetails.length > 0 ||
-		generateState === "generating" ||
+		draftBusy ||
 		saveState === "saving";
+
+	const trimmedRevisionInstruction = revisionInstruction.trim();
+	const revisionBlocked =
+		!draft ||
+		!trimmedRevisionInstruction ||
+		draftBusy ||
+		revisionsRemaining <= 0;
+
+	function revisionsLeftLabel(count: RevisionsRemaining) {
+		return count === 1 ? "1 revision left" : `${count} revisions left`;
+	}
 
 	async function onGenerate() {
 		if (!eventId || generateBlocked) return;
@@ -242,6 +271,8 @@ export function PromotePage() {
 		setGenerateState("generating");
 		setGenerateMessage(null);
 		setDraft(null);
+		setReviseState("idle");
+		setReviseMessage(null);
 
 		try {
 			const saved = await persistBrief();
@@ -282,10 +313,53 @@ export function PromotePage() {
 			}
 
 			setDraft(result.draft);
+			setRevisionsRemaining(MAX_REVISIONS);
+			setRevisionInstruction("");
 			setGenerateState("idle");
 		} catch {
 			setGenerateState("error");
 			setGenerateMessage("Could not generate the promotion draft. Retry.");
+		}
+	}
+
+	async function onRevise() {
+		if (!eventId || !draft || revisionBlocked) return;
+
+		setReviseState("revising");
+		setReviseMessage(null);
+
+		try {
+			const result = await revisePromotion(eventId, {
+				draft,
+				revisionInstruction: trimmedRevisionInstruction,
+				revisionsRemaining,
+			});
+
+			if (result.status === "unauthorized") {
+				setReviseState("error");
+				setReviseMessage("Sign in required to revise a promotion draft.");
+				return;
+			}
+
+			if (result.status === "not_allowed") {
+				setRevisionsRemaining(0);
+				setReviseState("error");
+				setReviseMessage(result.message);
+				return;
+			}
+
+			if (result.status === "missing" || result.status === "error") {
+				setReviseState("error");
+				setReviseMessage(result.message);
+				return;
+			}
+
+			setDraft(result.draft);
+			setRevisionsRemaining((revisionsRemaining - 1) as RevisionsRemaining);
+			setReviseState("idle");
+		} catch {
+			setReviseState("error");
+			setReviseMessage("Could not revise the promotion draft. Retry.");
 		}
 	}
 
@@ -413,9 +487,7 @@ export function PromotePage() {
 						<div className="flex flex-wrap items-center gap-3">
 							<button
 								type="submit"
-								disabled={
-									saveState === "saving" || generateState === "generating"
-								}
+								disabled={saveState === "saving" || draftBusy}
 								className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
 							>
 								{saveState === "saving" ? "Saving…" : "Save brief"}
@@ -514,22 +586,89 @@ export function PromotePage() {
 				<aside className="rounded border border-line bg-surface p-4">
 					<h2 className="mt-0">Promotion</h2>
 					{draft ? (
-						<dl className="m-0 grid gap-4">
-							<div>
-								<dt className="text-sm text-muted">Email subject</dt>
-								<dd className="m-0 font-medium">{draft.emailSubject}</dd>
+						<>
+							<dl className="m-0 grid gap-4">
+								<div>
+									<dt className="text-sm text-muted">Email subject</dt>
+									<dd className="m-0 font-medium">{draft.emailSubject}</dd>
+								</div>
+								<div>
+									<dt className="text-sm text-muted">Email body</dt>
+									<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
+								</div>
+								<div>
+									<dt className="text-sm text-muted">Social caption</dt>
+									<dd className="m-0 whitespace-pre-wrap">
+										{draft.socialCaption}
+									</dd>
+								</div>
+							</dl>
+
+							<div className="mt-6 grid gap-3">
+								<p className="mb-0 text-sm text-muted" role="status">
+									{revisionsLeftLabel(revisionsRemaining)}
+								</p>
+								<label className="block">
+									<span className="mb-1 block font-medium">
+										Revision instructions
+									</span>
+									<textarea
+										className="w-full rounded border border-line bg-bg px-3 py-2"
+										rows={3}
+										maxLength={500}
+										placeholder="Make it shorter and friendlier"
+										value={revisionInstruction}
+										onChange={(e) => setRevisionInstruction(e.target.value)}
+										disabled={draftBusy || revisionsRemaining <= 0}
+									/>
+								</label>
+								<div className="flex flex-wrap gap-2">
+									<button
+										type="button"
+										onClick={() => setRevisionInstruction("Shorter")}
+										disabled={draftBusy || revisionsRemaining <= 0}
+										className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg hover:opacity-90 disabled:opacity-60"
+									>
+										Shorter
+									</button>
+									<button
+										type="button"
+										onClick={() => setRevisionInstruction("Friendlier")}
+										disabled={draftBusy || revisionsRemaining <= 0}
+										className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg hover:opacity-90 disabled:opacity-60"
+									>
+										Friendlier
+									</button>
+								</div>
+								<button
+									type="button"
+									disabled={revisionBlocked}
+									onClick={() => void onRevise()}
+									className="w-fit rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
+								>
+									{reviseState === "revising" ? "Revising…" : "Revise"}
+								</button>
+								{reviseState === "revising" && (
+									<p className="mb-0 text-muted" role="status">
+										Revising promotion draft…
+									</p>
+								)}
+								{reviseMessage && reviseState === "error" && (
+									<p className="mb-0 text-accent" role="status">
+										{reviseMessage}{" "}
+										{!revisionBlocked && (
+											<button
+												type="button"
+												onClick={() => void onRevise()}
+												className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
+											>
+												Retry
+											</button>
+										)}
+									</p>
+								)}
 							</div>
-							<div>
-								<dt className="text-sm text-muted">Email body</dt>
-								<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
-							</div>
-							<div>
-								<dt className="text-sm text-muted">Social caption</dt>
-								<dd className="m-0 whitespace-pre-wrap">
-									{draft.socialCaption}
-								</dd>
-							</div>
-						</dl>
+						</>
 					) : (
 						<p className="mb-0 text-muted">
 							Email subject, body, and social caption will appear here after you

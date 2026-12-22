@@ -6,7 +6,7 @@ import {
 } from "@openrouter/sdk/models/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL, DEFAULT_SYSTEM_PROMPT } from "./client.js";
-import { ModelCallError, mapFailedResponse } from "./errors.js";
+import { ModelCallError, mapFailedResponse, mapThrownError } from "./errors.js";
 
 const sendResponse = vi.fn();
 
@@ -21,6 +21,25 @@ import { OpenRouter } from "@openrouter/sdk";
 import { getModelResponse, resetOpenRouterClient } from "./client.js";
 
 const RETRY_CODES = ["408", "429", "5XX"];
+
+const FALLBACK_MODELS = [
+	"z-ai/glm-5.3:free",
+	"meta-llama/llama-3.1-8b-instruct",
+] as const;
+
+function expectedSend(
+	input: string,
+	instructions = DEFAULT_SYSTEM_PROMPT,
+	primary = DEFAULT_MODEL,
+) {
+	return {
+		responsesRequest: {
+			models: [primary, ...FALLBACK_MODELS],
+			input,
+			instructions,
+		},
+	};
+}
 
 const expectedRetryConfig = {
 	strategy: "backoff",
@@ -163,16 +182,9 @@ describe("getModelResponse", () => {
 				retryConfig: expectedRetryConfig,
 			}),
 		);
-		expect(sendResponse).toHaveBeenCalledWith(
-			{
-				responsesRequest: {
-					model: DEFAULT_MODEL,
-					input: "Say hello",
-					instructions: DEFAULT_SYSTEM_PROMPT,
-				},
-			},
-			{ retryCodes: RETRY_CODES },
-		);
+		expect(sendResponse).toHaveBeenCalledWith(expectedSend("Say hello"), {
+			retryCodes: RETRY_CODES,
+		});
 	});
 
 	it("reads message output_text when outputText is missing and reasoning precedes message", async () => {
@@ -212,13 +224,7 @@ describe("getModelResponse", () => {
 		expect(result.modelOutput).toBe("ok");
 		expect(result.incompleteDetails).toBeNull();
 		expect(sendResponse).toHaveBeenCalledWith(
-			{
-				responsesRequest: {
-					model: "anthropic/claude-sonnet-4",
-					input: "ping",
-					instructions: DEFAULT_SYSTEM_PROMPT,
-				},
-			},
+			expectedSend("ping", DEFAULT_SYSTEM_PROMPT, "anthropic/claude-sonnet-4"),
 			{ retryCodes: RETRY_CODES },
 		);
 	});
@@ -233,62 +239,78 @@ describe("getModelResponse", () => {
 
 		expect(result.modelOutput).toBe("ok");
 		expect(sendResponse).toHaveBeenCalledWith(
-			{
-				responsesRequest: {
-					model: DEFAULT_MODEL,
-					input: "ping",
-					instructions: "Write a short social caption.",
-				},
-			},
+			expectedSend("ping", "Write a short social caption."),
 			{ retryCodes: RETRY_CODES },
 		);
 	});
 
-	it("propagates HTTP 429 as the SDK OpenRouterError", async () => {
+	it("maps HTTP 429 to rate_limit_exceeded", async () => {
 		const httpError = openRouterHttpError(429, "rate limited");
 		sendResponse.mockRejectedValueOnce(httpError);
 
-		await expect(getModelResponse({ userInput: "retry me" })).rejects.toBe(
-			httpError,
-		);
+		await expect(
+			getModelResponse({ userInput: "retry me" }),
+		).rejects.toMatchObject({
+			name: "ModelCallError",
+			code: "rate_limit_exceeded",
+			cause: httpError,
+		});
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
-	it("propagates HTTP 401 as the SDK OpenRouterError", async () => {
+	it("maps HTTP 401 to authentication", async () => {
 		const httpError = openRouterHttpError(401, "bad key");
 		sendResponse.mockRejectedValueOnce(httpError);
 
-		await expect(getModelResponse({ userInput: "nope" })).rejects.toBe(
-			httpError,
+		await expect(getModelResponse({ userInput: "nope" })).rejects.toMatchObject(
+			{
+				name: "ModelCallError",
+				code: "authentication",
+				cause: httpError,
+			},
 		);
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
-	it("propagates HTTP 503 as the SDK OpenRouterError", async () => {
+	it("maps HTTP 503 to provider_unavailable", async () => {
 		const httpError = openRouterHttpError(503, "down");
 		sendResponse.mockRejectedValueOnce(httpError);
 
-		await expect(getModelResponse({ userInput: "keep failing" })).rejects.toBe(
-			httpError,
-		);
+		await expect(
+			getModelResponse({ userInput: "keep failing" }),
+		).rejects.toMatchObject({
+			name: "ModelCallError",
+			code: "provider_unavailable",
+			cause: httpError,
+		});
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
-	it("propagates a ConnectionError unchanged", async () => {
+	it("maps a ConnectionError to provider_unavailable", async () => {
 		const networkError = new ConnectionError("dns failed");
 		sendResponse.mockRejectedValueOnce(networkError);
 
-		await expect(getModelResponse({ userInput: "offline" })).rejects.toBe(
-			networkError,
-		);
+		await expect(
+			getModelResponse({ userInput: "offline" }),
+		).rejects.toMatchObject({
+			name: "ModelCallError",
+			code: "provider_unavailable",
+			cause: networkError,
+		});
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
-	it("propagates a RequestTimeoutError unchanged", async () => {
+	it("maps a RequestTimeoutError to provider_unavailable", async () => {
 		const timeout = new RequestTimeoutError("aborted");
 		sendResponse.mockRejectedValueOnce(timeout);
 
-		await expect(getModelResponse({ userInput: "slow" })).rejects.toBe(timeout);
+		await expect(getModelResponse({ userInput: "slow" })).rejects.toMatchObject(
+			{
+				name: "ModelCallError",
+				code: "provider_unavailable",
+				cause: timeout,
+			},
+		);
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
@@ -381,13 +403,32 @@ describe("getModelResponse", () => {
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
-	it("propagates HTTP 404 as the SDK OpenRouterError", async () => {
+	it("maps HTTP 404 to server", async () => {
 		const httpError = openRouterHttpError(404, "missing");
 		sendResponse.mockRejectedValueOnce(httpError);
 
-		await expect(getModelResponse({ userInput: "gone" })).rejects.toBe(
-			httpError,
+		await expect(getModelResponse({ userInput: "gone" })).rejects.toMatchObject(
+			{
+				name: "ModelCallError",
+				code: "server",
+				cause: httpError,
+			},
 		);
 		expect(sendResponse).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("mapThrownError", () => {
+	it("returns an existing ModelCallError unchanged", () => {
+		const original = new ModelCallError("empty_response", "no text");
+		expect(mapThrownError(original)).toBe(original);
+	});
+
+	it("maps HTTP 402 to payment_required", () => {
+		const httpError = openRouterHttpError(402, "need credits");
+		const err = mapThrownError(httpError, DEFAULT_MODEL);
+		expect(err.code).toBe("payment_required");
+		expect(err.message).toContain("need credits");
+		expect(err.cause).toBe(httpError);
 	});
 });

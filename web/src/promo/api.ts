@@ -4,6 +4,7 @@ import type {
 	EventInformation,
 	EventPromotionPreferenceForm,
 	PromoDraft,
+	RevisionRequest,
 } from "./types";
 
 type ApiErrorResponse = {
@@ -194,7 +195,7 @@ export async function generatePromotion(
 	eventId: string,
 ): Promise<GeneratePromotionResult> {
 	const generateResponse = await client.api.events[":eventId"].promotions.$post(
-		{ param: { eventId } },
+		{ param: { eventId }, json: {} },
 		{ headers: await getOrganizerAuthHeaders() },
 	);
 
@@ -226,6 +227,69 @@ export async function generatePromotion(
 	const draft = (await generateResponse.json()) as PromoDraft;
 	return {
 		status: "generated",
+		draft: {
+			emailSubject: draft.emailSubject,
+			emailBody: draft.emailBody,
+			socialCaption: draft.socialCaption,
+		},
+	};
+}
+
+export type RevisePromotionResult =
+	| { status: "revised"; draft: PromoDraft }
+	| { status: "unauthorized" }
+	| { status: "missing"; message: string; fields: Record<string, string> }
+	| { status: "not_allowed"; message: string }
+	| { status: "error"; message: string };
+
+export async function revisePromotion(
+	eventId: string,
+	revisionRequest: RevisionRequest,
+): Promise<RevisePromotionResult> {
+	const reviseResponse = await client.api.events[":eventId"].promotions.$post(
+		{
+			param: { eventId },
+			json: revisionRequest,
+		},
+		{ headers: await getOrganizerAuthHeaders() },
+	);
+
+	const statusCode = reviseResponse.status as number;
+
+	if (statusCode === 401) return { status: "unauthorized" };
+
+	if (statusCode === 405) {
+		const errorBody = await readApiErrorResponse(reviseResponse);
+		return {
+			status: "not_allowed",
+			message: errorBody.error?.message ?? "Revision limit reached.",
+		};
+	}
+
+	if (statusCode === 409) {
+		const errorBody = await readApiErrorResponse(reviseResponse);
+		return {
+			status: "missing",
+			message:
+				errorBody.error?.message ??
+				"Add the missing event details before revising",
+			fields: errorBody.error?.fields ?? {},
+		};
+	}
+
+	if (!reviseResponse.ok) {
+		const errorBody = await readApiErrorResponse(reviseResponse);
+		return {
+			status: "error",
+			message:
+				errorBody.error?.message ??
+				"Could not revise the promotion draft. Retry.",
+		};
+	}
+
+	const draft = (await reviseResponse.json()) as PromoDraft;
+	return {
+		status: "revised",
 		draft: {
 			emailSubject: draft.emailSubject,
 			emailBody: draft.emailBody,
