@@ -1,3 +1,4 @@
+import { hasStarted } from "@event-planner/event-rules";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { client } from "../api";
@@ -210,7 +211,7 @@ export function EventPage() {
 			{event && (
 				<p>
 					<Link to={`/events/${eventId}/promote`}>Promote</Link>
-					{event.status !== "completed" && (
+					{event.status !== "completed" && !hasStarted(event.startsAt) && (
 						<>
 							{" · "}
 							<Link to={`/events/${eventId}/edit`}>Edit event</Link>

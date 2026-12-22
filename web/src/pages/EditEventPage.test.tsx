@@ -57,8 +57,8 @@ const eventId = "16fd2706-8baf-433b-82eb-8c7fada847da";
 const event = {
 	id: eventId,
 	name: "Spring Meetup",
-	startsAt: "2026-12-10T18:30:00+00:00",
-	endsAt: "2026-12-10T20:30:00+00:00",
+	startsAt: "2099-01-15T18:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	timezone: "Europe/London",
 	location: "Community Hall",
 	description: "An evening of talks",
@@ -102,12 +102,12 @@ describe("edit event page", () => {
 		expect(await screen.findByDisplayValue("Spring Meetup")).toBeTruthy();
 		expect(
 			(screen.getByLabelText(/^Start date/) as HTMLInputElement).value,
-		).toBe("2026-12-10");
+		).toBe("2099-01-15");
 		expect(
 			(screen.getByLabelText(/^Start time/) as HTMLInputElement).value,
 		).toBe("18:30");
 		expect((screen.getByLabelText(/^End date/) as HTMLInputElement).value).toBe(
-			"2026-12-10",
+			"2099-01-15",
 		);
 		expect((screen.getByLabelText(/^End time/) as HTMLInputElement).value).toBe(
 			"20:30",
@@ -148,20 +148,20 @@ describe("edit event page", () => {
 			reply({
 				...event,
 				timezone: "America/New_York",
-				startsAt: "2026-12-04T23:30:00.000Z",
-				endsAt: "2026-12-05T01:30:00.000Z",
+				startsAt: "2099-01-15T23:30:00.000Z",
+				endsAt: "2099-01-16T01:30:00.000Z",
 			}),
 		);
 		renderPage();
 		expect(await screen.findByDisplayValue("Spring Meetup")).toBeTruthy();
 		expect(
 			(screen.getByLabelText(/^Start date/) as HTMLInputElement).value,
-		).toBe("2026-12-04");
+		).toBe("2099-01-15");
 		expect(
 			(screen.getByLabelText(/^Start time/) as HTMLInputElement).value,
 		).toBe("18:30");
 		expect((screen.getByLabelText(/^End date/) as HTMLInputElement).value).toBe(
-			"2026-12-04",
+			"2099-01-15",
 		);
 		expect((screen.getByLabelText(/^End time/) as HTMLInputElement).value).toBe(
 			"20:30",
@@ -182,8 +182,8 @@ describe("edit event page", () => {
 				param: { id: eventId },
 				json: {
 					name: "Spring Meetup Updated",
-					startsAt: "2026-12-10T18:30:00.000Z",
-					endsAt: "2026-12-10T20:30:00.000Z",
+					startsAt: "2099-01-15T18:30:00.000Z",
+					endsAt: "2099-01-15T20:30:00.000Z",
 					timezone: "Europe/London",
 					location: "Community Hall",
 					description: "An evening of talks",
@@ -298,6 +298,50 @@ describe("edit event page", () => {
 			registrationLink: "https://example.com/register",
 		});
 		expect(api.patchEvent.mock.calls[0]?.[0].json.startsAt).toBeUndefined();
+	});
+
+	it.each([
+		["Name", "12345", "Must include a letter"],
+		["Start date", "2020-01-01", "Must be later than now"],
+		["Expected attendance", "0", "Must be at least 1"],
+		["Registration link", "https://g..", "Enter a valid link"],
+	])(
+		"does not send when %s is changed to %j",
+		async (field, value, message) => {
+			renderPage();
+			await screen.findByDisplayValue("Spring Meetup");
+			type(new RegExp(`^${field}`), value);
+			submit();
+			expect(await screen.findByText(message)).toBeTruthy();
+			expect(api.patchEvent).not.toHaveBeenCalled();
+		},
+	);
+
+	it("does not send when the end is less than 30 minutes after the start", async () => {
+		renderPage();
+		await screen.findByDisplayValue("Spring Meetup");
+		type(/^End time/, "18:45");
+		submit();
+		expect(
+			await screen.findByText("Must be at least 30 minutes after the start"),
+		).toBeTruthy();
+		expect(api.patchEvent).not.toHaveBeenCalled();
+	});
+
+	it("does not allow editing an event that has started", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
+		renderPage();
+		expect(
+			await screen.findByText("This event has started and cannot be edited."),
+		).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+		expect(api.patchEvent).not.toHaveBeenCalled();
 	});
 
 	it("sends ticketPrice as 0 when cleared", async () => {

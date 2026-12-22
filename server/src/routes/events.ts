@@ -2,7 +2,12 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { toChanges, toEvent, toRow } from "../events/mapping.js";
-import { checkComplete, checkUpdate } from "../events/rules.js";
+import {
+	changesDetails,
+	checkComplete,
+	checkUpdate,
+	eventLocked,
+} from "../events/rules.js";
 import {
 	CompleteEventSchema,
 	CreateEventSchema,
@@ -124,6 +129,10 @@ export const eventsRoute = new Hono()
 			}
 
 			const changes = c.req.valid("json");
+			const locked = eventLocked(current.data);
+			if (locked && changesDetails(changes)) {
+				return apiError(c, 409, "conflict", locked);
+			}
 			const errors = checkUpdate(current.data, changes);
 			if (errors) {
 				return apiError(c, 400, "validation_error", "Invalid request", errors);

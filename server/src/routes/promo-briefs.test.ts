@@ -4,8 +4,8 @@ import app from "../app.js";
 
 const event = {
 	name: "Spring Meetup",
-	startsAt: "2026-01-10T18:00:00+00:00",
-	endsAt: "2026-01-10T20:00:00+00:00",
+	startsAt: "2099-01-15T18:00:00+00:00",
+	endsAt: "2099-01-15T20:00:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 10,
 	timezone: "Europe/London",

@@ -49,8 +49,8 @@ function jsonResponse(body: unknown, status = 200) {
 const eventResponseBody = {
 	id: "16fd2706-8baf-433b-82eb-8c7fada847da",
 	name: "Spring Meetup",
-	startsAt: "2026-12-10T18:30:00+00:00",
-	endsAt: "2026-12-10T20:30:00+00:00",
+	startsAt: "2099-01-15T18:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	timezone: "Europe/London",
 	location: "Community Hall",
 	description: "An evening of talks",
@@ -71,10 +71,10 @@ describe("toEventInformation", () => {
 	it("formats startsAt into date and time in the event timezone", () => {
 		expect(toEventInformation(eventResponseBody)).toEqual({
 			name: "Spring Meetup",
-			date: "Thursday, 10 December 2026",
+			date: "Thursday, 15 January 2099",
 			time: "18:30",
-			startsAt: "2026-12-10T18:30:00+00:00",
-			endsAt: "2026-12-10T20:30:00+00:00",
+			startsAt: "2099-01-15T18:30:00+00:00",
+			endsAt: "2099-01-15T20:30:00+00:00",
 			endTime: "20:30",
 			location: "Community Hall",
 			registrationLink: "https://example.com/register",
@@ -112,10 +112,10 @@ describe("fetchEventInformation", () => {
 			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toEqual({
 			name: "Spring Meetup",
-			date: "Thursday, 10 December 2026",
+			date: "Thursday, 15 January 2099",
 			time: "18:30",
-			startsAt: "2026-12-10T18:30:00+00:00",
-			endsAt: "2026-12-10T20:30:00+00:00",
+			startsAt: "2099-01-15T18:30:00+00:00",
+			endsAt: "2099-01-15T20:30:00+00:00",
 			endTime: "20:30",
 			location: "Community Hall",
 			registrationLink: "https://example.com/register",
@@ -130,14 +130,14 @@ describe("fetchEventInformation", () => {
 		getEvent.mockResolvedValue(
 			jsonResponse({
 				...eventResponseBody,
-				startsAt: "2026-12-10T18:30:00.000Z",
+				startsAt: "2099-01-15T18:30:00.000Z",
 			}),
 		);
 
 		await expect(
 			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toMatchObject({
-			date: "Thursday, 10 December 2026",
+			date: "Thursday, 15 January 2099",
 			time: "18:30",
 		});
 	});

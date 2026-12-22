@@ -27,10 +27,10 @@ vi.mock("../promo/api", () => ({
 
 const eventInformation = {
 	name: "Spring Meetup",
-	date: "2026-12-25",
+	date: "2099-12-25",
 	time: "00:00",
-	startsAt: "2026-12-25T00:00:00+00:00",
-	endsAt: "2026-12-25T02:00:00+00:00",
+	startsAt: "2099-12-25T00:00:00+00:00",
+	endsAt: "2099-12-25T02:00:00+00:00",
 	endTime: "02:00",
 	location: "Community Hall",
 	registrationLink: null as string | null,
@@ -226,8 +226,21 @@ describe("promote page generate", () => {
 			screen
 				.getByRole("link", { name: "Update the event" })
 				.getAttribute("href"),
-		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da");
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/edit");
 		expect(promoApi.generatePromotion).not.toHaveBeenCalled();
+	});
+
+	it("does not offer an edit link once the event has started", async () => {
+		promoApi.fetchEventInformation.mockResolvedValue({
+			...eventInformation,
+			startsAt: "2020-01-10T18:30:00+00:00",
+			endsAt: "2020-01-10T20:30:00+00:00",
+		});
+		await renderPage();
+		expect(
+			screen.getByText(/Event details can no longer be changed\./),
+		).toBeTruthy();
+		expect(screen.queryByRole("link", { name: "Update the event" })).toBeNull();
 	});
 
 	it("saves the current brief before generating", async () => {

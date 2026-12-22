@@ -19,8 +19,8 @@ type Figures = {
 
 const event = {
 	name: "Spring Meetup",
-	startsAt: "2026-01-10T18:00:00+00:00",
-	endsAt: "2026-01-10T20:00:00+00:00",
+	startsAt: "2099-01-15T18:00:00+00:00",
+	endsAt: "2099-01-15T20:00:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 10,
 	timezone: "Europe/London",
@@ -195,7 +195,12 @@ describe("GET /api/events/:id/figures", () => {
 	});
 
 	it("has no performance against a target of 0", async () => {
-		const id = await createEvent(organizer, { targetAttendance: 0 });
+		const id = await createEvent(organizer);
+		const zeroed = await admin()
+			.from("events")
+			.update({ target_attendance: 0 })
+			.eq("id", id);
+		expect(zeroed.error).toBeNull();
 		const a = await addAttendee(organizer, id, { name: "A" });
 		await checkIn(organizer, id, a);
 		expect(await figures(organizer, id)).toMatchObject({

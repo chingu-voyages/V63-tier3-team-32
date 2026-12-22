@@ -1,3 +1,4 @@
+import { hasStarted } from "@event-planner/event-rules";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { client } from "../api";
@@ -76,11 +77,15 @@ export function EditEventPage() {
 		);
 	}
 
-	if (event?.status === "completed") {
+	if (event?.status === "completed" || hasStarted(event?.startsAt)) {
 		return (
 			<section>
 				<h1>Edit event</h1>
-				<p role="alert">This event is completed and cannot be edited.</p>
+				<p role="alert">
+					{event?.status === "completed"
+						? "This event is completed and cannot be edited."
+						: "This event has started and cannot be edited."}
+				</p>
 				<p>
 					<Link to={`/events/${eventId}`}>Back to event</Link>
 				</p>

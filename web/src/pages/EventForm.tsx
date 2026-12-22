@@ -1,4 +1,14 @@
 import { Constants } from "@event-planner/db-types";
+import {
+	hasLetter,
+	INVALID_REGISTRATION_LINK,
+	isRegistrationLink,
+	MIN_ATTENDANCE,
+	NAME_NEEDS_LETTER,
+	timeErrors,
+	todayInTimeZone,
+	venueError,
+} from "@event-planner/event-rules";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { isoToZonedParts, zonedToIso } from "../lib/zonedTime";
@@ -97,6 +107,7 @@ export function EventForm({
 		initialValues?.timezone ?? browserZone,
 	);
 	const shown = Object.keys(errors).length > 0 ? errors : serverErrors;
+	const today = todayInTimeZone(timezone);
 
 	const start = initialValues?.startsAt
 		? isoToZonedParts(initialValues.startsAt, initialValues.timezone)
@@ -117,35 +128,61 @@ export function EventForm({
 			Boolean(text(`${key}Date`) || text(`${key}Time`)) &&
 			!(text(`${key}Date`) && text(`${key}Time`));
 
+		const next: Record<string, string> = {};
+		const name = text("name");
+		if (!name) next.name = "Required";
+		else if (!hasLetter(name)) next.name = NAME_NEEDS_LETTER;
+
 		const startsAt = instant("start");
 		if (!startsAt && (requireTimes || partial("start"))) {
-			setErrors({ startsAt: "Enter a start date and time" });
-			return;
-		}
-		const registrationLink = text("registrationLink");
-		if (!registrationLink) {
-			setErrors({ registrationLink: "Required" });
-			return;
+			next.startsAt = "Enter a start date and time";
 		}
 		const endsAt = instant("end");
 		if (!endsAt && (requireTimes || partial("end"))) {
-			setErrors({ endsAt: "Enter an end date and time" });
+			next.endsAt = "Enter an end date and time";
+		}
+		if (startsAt || endsAt) {
+			Object.assign(next, timeErrors({ startsAt, endsAt, timezone }));
+		}
+
+		const location = text("location");
+		const venue = venueError(text("format"), location);
+		if (!location) next.location = "Required";
+		else if (venue) next.location = venue;
+
+		const targetAttendance = Number(text("targetAttendance"));
+		if (
+			!Number.isInteger(targetAttendance) ||
+			targetAttendance < MIN_ATTENDANCE
+		) {
+			next.targetAttendance = `Must be at least ${MIN_ATTENDANCE}`;
+		}
+
+		const registrationLink = text("registrationLink");
+		if (!registrationLink) next.registrationLink = "Required";
+		else if (!isRegistrationLink(registrationLink)) {
+			next.registrationLink = INVALID_REGISTRATION_LINK;
+		}
+
+		if (Object.keys(next).length > 0) {
+			setErrors(next);
 			return;
 		}
+
 		const ticketPrice = text("ticketPrice");
 		const description = text("description");
 
 		setErrors({});
 		await onSubmit({
-			name: text("name"),
+			name,
 			...(startsAt ? { startsAt } : {}),
 			endsAt: endsAt ?? (editing ? null : undefined),
 			timezone,
-			location: text("location"),
+			location,
 			description: description || (editing ? null : undefined),
 			category: text("category") as (typeof event_category)[number],
 			format: text("format") as (typeof event_format)[number],
-			targetAttendance: Number(text("targetAttendance")),
+			targetAttendance,
 			ticketPrice: ticketPrice ? Number(ticketPrice) : editing ? 0 : undefined,
 			registrationLink,
 		});
@@ -155,6 +192,7 @@ export function EventForm({
 		<form
 			onSubmit={submit}
 			className="grid max-w-3xl gap-4 rounded border border-line bg-surface p-4 sm:grid-cols-2"
+			noValidate
 		>
 			<div className="sm:col-span-2">
 				<Field name="name" text="Name *" error={shown.name}>
@@ -180,6 +218,7 @@ export function EventForm({
 					name="startDate"
 					type="date"
 					required={requireTimes}
+					min={today}
 					defaultValue={start?.date}
 					className={inputClass}
 				/>
@@ -207,6 +246,7 @@ export function EventForm({
 					name="endDate"
 					type="date"
 					required={requireTimes}
+					min={today}
 					defaultValue={end?.date}
 					className={inputClass}
 				/>
@@ -284,7 +324,7 @@ export function EventForm({
 					id="targetAttendance"
 					name="targetAttendance"
 					type="number"
-					min="0"
+					min={MIN_ATTENDANCE}
 					step="1"
 					required
 					placeholder="60"

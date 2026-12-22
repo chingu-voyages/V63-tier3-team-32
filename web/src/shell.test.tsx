@@ -28,10 +28,10 @@ vi.mock("./promo/api", () => ({
 	fetchEventInformation: () =>
 		Promise.resolve({
 			name: "Spring Meetup",
-			date: "2026-12-25",
+			date: "2099-12-25",
 			time: "00:00",
-			startsAt: "2026-12-25T00:00:00+00:00",
-			endsAt: "2026-12-25T02:00:00+00:00",
+			startsAt: "2099-12-25T00:00:00+00:00",
+			endsAt: "2099-12-25T02:00:00+00:00",
 			endTime: "02:00",
 			location: "Community Hall",
 			registrationLink: null,
@@ -78,8 +78,8 @@ vi.mock("./api", () => {
 						$get: json({
 							id: "16fd2706-8baf-433b-82eb-8c7fada847da",
 							name: "Spring Meetup",
-							startsAt: "2026-12-10T18:30:00+00:00",
-							endsAt: "2026-12-10T20:30:00+00:00",
+							startsAt: "2099-01-15T18:30:00+00:00",
+							endsAt: "2099-01-15T20:30:00+00:00",
 							revenue: null,
 							timezone: "Europe/London",
 							location: "Community Hall",

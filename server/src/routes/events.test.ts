@@ -15,8 +15,8 @@ async function signInGuest() {
 
 const minimal = {
 	name: "Spring Meetup",
-	startsAt: "2026-12-10T18:30:00+00:00",
-	endsAt: "2026-12-10T20:30:00+00:00",
+	startsAt: "2099-01-15T18:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	location: "Community Hall",
 	targetAttendance: 80,
 	timezone: "Europe/London",
@@ -25,7 +25,7 @@ const minimal = {
 
 const full = {
 	...minimal,
-	endsAt: "2026-12-10T20:30:00+00:00",
+	endsAt: "2099-01-15T20:30:00+00:00",
 	description: "An evening of talks",
 	category: "tech",
 	format: "hybrid",
@@ -47,42 +47,6 @@ function create(token: string, body: unknown) {
 
 async function createId(token: string, body: unknown) {
 	const res = await create(token, body);
-	const payload =
-		body && typeof body === "object"
-			? (body as { startsAt?: string; endsAt?: string; timezone?: string })
-			: {};
-	const responseBody = await res
-		.clone()
-		.json()
-		.catch(() => null);
-	// #region agent log
-	fetch("http://127.0.0.1:7410/ingest/ad529bd7-b5dd-4284-bfa2-68e8802da653", {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			"X-Debug-Session-Id": "696683",
-		},
-		body: JSON.stringify({
-			sessionId: "696683",
-			runId: "pre-fix",
-			hypothesisId: "A-E",
-			location: "events.test.ts:createId",
-			message: "POST /api/events createId result",
-			data: {
-				status: res.status,
-				startsAt: payload.startsAt ?? null,
-				endsAt: payload.endsAt ?? null,
-				endAfterStart:
-					payload.startsAt && payload.endsAt
-						? Date.parse(payload.endsAt) > Date.parse(payload.startsAt)
-						: null,
-				timezone: payload.timezone ?? null,
-				error: responseBody,
-			},
-			timestamp: Date.now(),
-		}),
-	}).catch(() => {});
-	// #endregion
 	expect(res.status).toBe(201);
 	return ((await res.json()) as { id: string }).id;
 }
@@ -160,14 +124,28 @@ describe("POST /api/events", () => {
 		expect(await res.json()).toMatchObject(full);
 	});
 
-	it("accepts a start in the past and trims text", async () => {
+	it("trims text", async () => {
 		const res = await create(organizer, {
 			...minimal,
 			name: "  Old Meetup  ",
-			startsAt: "2020-01-01T10:00:00+00:00",
 		});
 		expect(res.status).toBe(201);
 		expect(await res.json()).toMatchObject({ name: "Old Meetup" });
+	});
+
+	it("rejects a start in the past", async () => {
+		const res = await create(organizer, {
+			...minimal,
+			startsAt: "2020-01-01T10:00:00+00:00",
+			endsAt: "2020-01-01T12:00:00+00:00",
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: { startsAt: expect.any(String) },
+			},
+		});
 	});
 
 	it("reports every missing required field", async () => {
@@ -182,11 +160,13 @@ describe("POST /api/events", () => {
 
 	it.each([
 		["name", "   "],
+		["name", "12345"],
 		["name", "x".repeat(201)],
 		["location", ""],
 		["location", "x".repeat(201)],
 		["description", "x".repeat(2001)],
 		["targetAttendance", -1],
+		["targetAttendance", 0],
 		["targetAttendance", 1.5],
 		["targetAttendance", "80"],
 		["targetAttendance", 3_000_000_000],
@@ -195,9 +175,11 @@ describe("POST /api/events", () => {
 		["ticketPrice", 10_000_000_000],
 		["registrationLink", "ftp://example.com"],
 		["registrationLink", "not a url"],
-		["startsAt", "2026-12-10"],
-		["startsAt", "2026-12-10T18:30:00"],
-		["endsAt", "2026-12-10T18:30:00+00:00"],
+		["registrationLink", "https://g.."],
+		["startsAt", "2099-01-15"],
+		["startsAt", "2099-01-15T18:30:00"],
+		["endsAt", "2099-01-15T18:30:00+00:00"],
+		["endsAt", "2099-01-15T18:45:00+00:00"],
 		["timezone", "Mars/Olympus"],
 		["timezone", "+05:00"],
 		["category", "party"],
@@ -234,13 +216,13 @@ describe("reading events", () => {
 		owner = await signInGuest();
 		later = await createId(owner, {
 			...minimal,
-			startsAt: "2027-02-01T10:00:00+00:00",
-			endsAt: "2027-02-01T12:00:00+00:00",
+			startsAt: "2099-02-01T10:00:00+00:00",
+			endsAt: "2099-02-01T12:00:00+00:00",
 		});
 		sooner = await createId(owner, {
 			...minimal,
-			startsAt: "2027-01-01T10:00:00+00:00",
-			endsAt: "2027-01-01T12:00:00+00:00",
+			startsAt: "2099-01-01T10:00:00+00:00",
+			endsAt: "2099-01-01T12:00:00+00:00",
 		});
 	});
 
@@ -316,15 +298,6 @@ describe("PATCH /api/events/:id", () => {
 		expect(inserted.error).toBeNull();
 	}
 
-	async function isStale(id: string) {
-		const { data } = await admin()
-			.from("analyses")
-			.select("stale")
-			.eq("event_id", id)
-			.single();
-		return data?.stale;
-	}
-
 	it("changes only the fields sent", async () => {
 		const id = await createId(organizer, full);
 		const res = await patch(organizer, id, { name: "  Renamed  " });
@@ -355,8 +328,11 @@ describe("PATCH /api/events/:id", () => {
 	it.each([
 		["name", null],
 		["name", " "],
+		["name", "12345"],
 		["startsAt", null],
 		["targetAttendance", -1],
+		["targetAttendance", 0],
+		["registrationLink", "https://g.."],
 		["timezone", "Mars/Olympus"],
 		["category", null],
 		["status", "completed"],
@@ -378,8 +354,9 @@ describe("PATCH /api/events/:id", () => {
 	});
 
 	it.each([
-		{ endsAt: "2026-12-10T18:00:00+00:00" },
-		{ startsAt: "2026-12-10T21:00:00+00:00" },
+		{ endsAt: "2099-01-15T18:00:00+00:00" },
+		{ startsAt: "2099-01-15T21:00:00+00:00" },
+		{ endsAt: "2099-01-15T18:45:00+00:00" },
 	])("keeps the end after the start for %j", async (changes) => {
 		const id = await createId(organizer, full);
 		await expectFieldError(await patch(organizer, id, changes), "endsAt");
@@ -422,14 +399,53 @@ describe("PATCH /api/events/:id", () => {
 		);
 	});
 
-	it("edits a completed event and marks its analysis stale", async () => {
+	it("locks details once the event has started", async () => {
+		const id = await createId(organizer, full);
+		const moved = await admin()
+			.from("events")
+			.update({
+				starts_at: "2026-01-10T18:00:00+00:00",
+				ends_at: "2026-01-10T20:00:00+00:00",
+			})
+			.eq("id", id);
+		expect(moved.error).toBeNull();
+		const res = await patch(organizer, id, { name: "Renamed" });
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "conflict",
+				message: "This event has started and cannot be edited",
+			},
+		});
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ name: full.name });
+	});
+
+	it("rejects moving a start into the past", async () => {
+		const id = await createId(organizer, full);
+		await expectFieldError(
+			await patch(organizer, id, {
+				startsAt: "2020-01-01T10:00:00+00:00",
+				endsAt: "2020-01-01T12:00:00+00:00",
+			}),
+			"startsAt",
+		);
+	});
+
+	it("does not edit a completed event", async () => {
 		const id = await createId(organizer, full);
 		await completeWithAnalysis(id);
-		expect(await isStale(id)).toBe(false);
 
 		const res = await patch(organizer, id, { name: "Corrected" });
-		expect(res.status).toBe(200);
-		expect(await isStale(id)).toBe(true);
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "conflict",
+				message: "This event is completed and cannot be edited",
+			},
+		});
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ name: full.name });
 	});
 
 	it("will not reopen a completed event", async () => {
@@ -479,7 +495,12 @@ describe("POST /api/events/:id/complete", () => {
 	}
 
 	async function endedEvent() {
-		const id = await createId(organizer, past);
+		const id = await createId(organizer, minimal);
+		const moved = await admin()
+			.from("events")
+			.update({ starts_at: past.startsAt, ends_at: past.endsAt })
+			.eq("id", id);
+		expect(moved.error).toBeNull();
 		const res = await patch(organizer, id, { status: "upcoming" });
 		expect(res.status).toBe(200);
 		return id;
@@ -540,7 +561,7 @@ describe("POST /api/events/:id/complete", () => {
 	});
 
 	it("rejects a draft", async () => {
-		const id = await createId(organizer, past);
+		const id = await createId(organizer, minimal);
 		const res = await complete(organizer, id, { revenue: 1 });
 		expect(res.status).toBe(409);
 	});

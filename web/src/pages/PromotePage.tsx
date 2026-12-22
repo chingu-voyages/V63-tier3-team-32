@@ -1,3 +1,4 @@
+import { hasStarted } from "@event-planner/event-rules";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import {
@@ -504,7 +505,11 @@ export function PromotePage() {
 						{missingEventDetails.length > 0 && loadStatus === "ready" && (
 							<p className="mb-0 mt-3 text-accent" role="status">
 								{missingEventDetailsMessage(missingEventDetails)}{" "}
-								<Link to={`/events/${eventId}`}>Update the event</Link>
+								{hasStarted(eventInformation?.startsAt) ? (
+									"Event details can no longer be changed."
+								) : (
+									<Link to={`/events/${eventId}/edit`}>Update the event</Link>
+								)}
 							</p>
 						)}
 						{generateState === "generating" && (
