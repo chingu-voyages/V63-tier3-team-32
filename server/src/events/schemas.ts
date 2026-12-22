@@ -58,7 +58,14 @@ export const CreateEventSchema = z
 		ticketPrice: fields.ticketPrice.default(0),
 	})
 	.superRefine((event, ctx) => {
-		for (const [path, message] of Object.entries(timeErrors(event))) {
+		// This still runs when a field above has failed, and dates cannot be
+		// compared in an unknown timezone or from a malformed value.
+		const comparable =
+			isTimeZone(event.timezone) &&
+			dateTime.safeParse(event.startsAt).success &&
+			dateTime.safeParse(event.endsAt).success;
+		const times = comparable ? timeErrors(event) : {};
+		for (const [path, message] of Object.entries(times)) {
 			ctx.addIssue({ code: "custom", path: [path], message });
 		}
 		const venue = venueError(event.format, event.location);
