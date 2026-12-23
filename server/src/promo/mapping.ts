@@ -106,7 +106,7 @@ export function getEventPromotionDetails(
 		startsAt,
 		endsAt,
 		timezone: event.timezone,
-		location: event.location,
+		location: event.location ?? "",
 		description: event.description,
 		registrationLink,
 	};

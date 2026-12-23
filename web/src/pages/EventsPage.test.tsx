@@ -43,8 +43,8 @@ const book = {
 	name: "Book club launch",
 	startsAt: null,
 	timezone: "Europe/London",
-	location: "",
-	targetAttendance: 20,
+	location: null,
+	targetAttendance: null,
 	status: "draft",
 };
 
@@ -76,6 +76,8 @@ describe("events page", () => {
 		expect(items[0]?.textContent).toContain("Target 60");
 		expect(items[0]?.textContent).toContain("upcoming");
 		expect(items[1]?.textContent).toContain("No date yet");
+		expect(items[1]?.textContent).toContain("No location yet");
+		expect(items[1]?.textContent).toContain("No target yet");
 		expect(items[1]?.textContent).toContain("draft");
 		expect(api.list).toHaveBeenCalledWith(
 			{ query: {} },
@@ -94,7 +96,7 @@ describe("events page", () => {
 	it("links to the new event form", async () => {
 		const router = renderPage();
 		await screen.findByText("Community Tech Meetup");
-		fireEvent.click(screen.getByRole("link", { name: "+ New event" }));
+		fireEvent.click(screen.getByRole("link", { name: "Add New Event" }));
 		expect(router.state.location.pathname).toBe("/events/new");
 	});
 
@@ -128,23 +130,41 @@ describe("events page", () => {
 		expect(await screen.findByText(/No events yet/)).toBeTruthy();
 	});
 
-	it("says so when a filter matches nothing", async () => {
+	it.each([
+		["Upcoming", "No Upcoming Events"],
+		["Drafts", "No Draft Events"],
+		["Completed", "No Completed Events"],
+	])("says so when the %s filter is empty", async (filter, message) => {
 		renderPage();
 		await screen.findByText("Community Tech Meetup");
 		api.list.mockImplementation(() => reply([]));
-		fireEvent.click(screen.getByRole("button", { name: "Completed" }));
-		expect(
-			await screen.findByText("No events match this filter."),
-		).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: filter }));
+		expect(await screen.findByText(message)).toBeTruthy();
 	});
 
 	it("shows the server's message when the list cannot be loaded", async () => {
 		api.list.mockImplementation(() =>
-			reply({ error: { message: "Sign in required" } }, false),
+			reply({ error: { message: "Could not load events" } }, false),
 		);
 		renderPage();
 		expect((await screen.findByRole("alert")).textContent).toBe(
-			"Sign in required",
+			"Could not load events",
 		);
+	});
+
+	it("asks the user to sign in when the API returns 401", async () => {
+		api.list.mockImplementation(() =>
+			Promise.resolve({
+				ok: false,
+				status: 401,
+				json: () => Promise.resolve({ error: { message: "Sign in required" } }),
+			}),
+		);
+		renderPage();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe("/sign-in?returnTo=%2Fevents");
+		expect(screen.queryByText("Sign in required")).toBeNull();
 	});
 });

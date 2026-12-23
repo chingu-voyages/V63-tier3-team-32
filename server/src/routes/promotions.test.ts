@@ -26,6 +26,7 @@ import {
 	PromoDetailsMissingError,
 	PromoEventNotFoundError,
 	PromoGenerationError,
+	PromoNotUpcomingError,
 } from "../promo/generate.js";
 import { promotionsRoute } from "./promotions.js";
 
@@ -141,6 +142,19 @@ describe("POST /api/events/:eventId/promotions", () => {
 		expect(res.status).toBe(404);
 		expect(await res.json()).toMatchObject({
 			error: { code: "not_found" },
+		});
+	});
+
+	it("returns 409 when the event is still a draft", async () => {
+		generatePromoDraftForEvent.mockRejectedValueOnce(
+			new PromoNotUpcomingError(),
+		);
+
+		const res = await postPromotions(`/api/events/${eventId}/promotions`);
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: { code: "conflict" },
 		});
 	});
 

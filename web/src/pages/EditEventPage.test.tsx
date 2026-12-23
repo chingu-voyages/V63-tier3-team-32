@@ -12,6 +12,8 @@ import { routes } from "../routes";
 const api = vi.hoisted(() => ({
 	getEvent: vi.fn(),
 	patchEvent: vi.fn(),
+	publish: vi.fn(),
+	create: vi.fn(),
 	list: vi.fn(),
 }));
 
@@ -29,9 +31,11 @@ vi.mock("../api", () => ({
 	client: {
 		api: {
 			events: {
+				$post: api.create,
 				":id": {
 					$get: api.getEvent,
 					$patch: api.patchEvent,
+					publish: { $post: api.publish },
 					complete: { $post: vi.fn() },
 				},
 				":eventId": {
@@ -88,6 +92,7 @@ const submit = () => fireEvent.submit(screen.getByLabelText(/^Name/));
 beforeEach(() => {
 	api.getEvent.mockImplementation(() => reply(event));
 	api.patchEvent.mockImplementation(() => reply({ ...event, name: "Updated" }));
+	api.publish.mockImplementation(() => reply({ ...event, status: "upcoming" }));
 	api.list.mockImplementation(() => reply([]));
 });
 
@@ -136,7 +141,10 @@ describe("edit event page", () => {
 		expect(
 			(screen.getByLabelText("Description") as HTMLTextAreaElement).value,
 		).toBe("An evening of talks");
-		expect(screen.getByRole("button", { name: "Update" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+		expect(
+			screen.queryByRole("button", { name: "Save and publish" }),
+		).toBeNull();
 		expect(api.getEvent).toHaveBeenCalledWith(
 			{ param: { id: eventId } },
 			{ headers: { Authorization: "Bearer test-token" } },
@@ -256,7 +264,7 @@ describe("edit event page", () => {
 		expect(
 			await screen.findByText("This event is completed and cannot be edited."),
 		).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 		expect(
 			screen.getByRole("link", { name: "Back to event" }).getAttribute("href"),
 		).toBe(`/events/${eventId}`);
@@ -297,7 +305,40 @@ describe("edit event page", () => {
 			description: null,
 			registrationLink: "https://example.com/register",
 		});
-		expect(api.patchEvent.mock.calls[0]?.[0].json.startsAt).toBeUndefined();
+		expect(api.patchEvent.mock.calls[0]?.[0].json.startsAt).toBeNull();
+		expect(api.create).not.toHaveBeenCalled();
+	});
+
+	it("publishes a draft through POST /events/:id/publish and never creates", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				status: "draft",
+			}),
+		);
+		const router = renderPage();
+		expect(await screen.findByDisplayValue("Spring Meetup")).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Save and publish" }),
+		).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe(`/events/${eventId}`),
+		);
+		expect(api.publish).toHaveBeenCalledWith(
+			{
+				param: { id: eventId },
+				json: expect.objectContaining({
+					name: "Spring Meetup",
+					location: "Community Hall",
+					startsAt: "2099-01-15T18:30:00.000Z",
+				}),
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
+		expect(api.create).not.toHaveBeenCalled();
+		expect(api.patchEvent).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -340,7 +381,7 @@ describe("edit event page", () => {
 		expect(
 			await screen.findByText("This event has started and cannot be edited."),
 		).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 		expect(api.patchEvent).not.toHaveBeenCalled();
 	});
 
@@ -354,5 +395,22 @@ describe("edit event page", () => {
 		expect(api.patchEvent.mock.calls[0]?.[0].json).toMatchObject({
 			ticketPrice: 0,
 		});
+	});
+
+	it("asks the user to sign in when loading the event returns 401", async () => {
+		api.getEvent.mockImplementation(() =>
+			Promise.resolve({
+				ok: false,
+				status: 401,
+				json: () => Promise.resolve({ error: { message: "Sign in required" } }),
+			}),
+		);
+		renderPage();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe(
+			"/sign-in?returnTo=%2Fevents%2F16fd2706-8baf-433b-82eb-8c7fada847da%2Fedit",
+		);
 	});
 });

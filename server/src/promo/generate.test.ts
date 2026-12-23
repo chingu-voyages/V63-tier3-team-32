@@ -16,6 +16,7 @@ import {
 	generatePromoDraft,
 	generatePromoDraftForEvent,
 	PromoDetailsMissingError,
+	PromoNotUpcomingError,
 } from "./generate.js";
 import { getEventPromotionDetails } from "./mapping.js";
 import {
@@ -266,6 +267,18 @@ describe("generatePromoDraft", () => {
 });
 
 describe("generatePromoDraftForEvent", () => {
+	it("does not call the LLM for a draft", async () => {
+		const db = mockDb({
+			event: event({ status: "draft" }),
+			brief: brief(),
+		});
+
+		await expect(
+			generatePromoDraftForEvent(db, event().id),
+		).rejects.toBeInstanceOf(PromoNotUpcomingError);
+		expect(getModelResponse).not.toHaveBeenCalled();
+	});
+
 	it("does not call the LLM when startsAt, endsAt, or registrationLink is missing", async () => {
 		const db = mockDb({
 			event: event({

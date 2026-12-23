@@ -50,12 +50,20 @@ export const promoBriefRoute = new Hono()
 
 			const { data: event, error: eventError } = await c.var.db
 				.from("events")
-				.select("id")
+				.select("id, status")
 				.eq("id", eventId.data)
 				.maybeSingle();
 
 			if (eventError) throw new Error(`Reading event: ${eventError.message}`);
 			if (!event) return apiError(c, 404, "not_found", "Event not found");
+			if (event.status !== "upcoming") {
+				return apiError(
+					c,
+					409,
+					"conflict",
+					"Publish the event before promoting it",
+				);
+			}
 
 			const row = toRow(c.req.valid("json"), eventId.data);
 

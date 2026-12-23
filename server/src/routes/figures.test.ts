@@ -55,12 +55,18 @@ function request(token: string, method: string, path: string, body?: unknown) {
 }
 
 async function createEvent(token: string, overrides = {}) {
-	const res = await request(token, "POST", "/api/events", {
-		...event,
-		...overrides,
-	});
+	const body = { ...event, ...overrides };
+	const res = await request(token, "POST", "/api/events", body);
 	expect(res.status).toBe(201);
-	return ((await res.json()) as { id: string }).id;
+	const id = ((await res.json()) as { id: string }).id;
+	const published = await request(
+		token,
+		"POST",
+		`/api/events/${id}/publish`,
+		body,
+	);
+	expect(published.status).toBe(200);
+	return id;
 }
 
 async function addAttendee(token: string, id: string, body: unknown) {

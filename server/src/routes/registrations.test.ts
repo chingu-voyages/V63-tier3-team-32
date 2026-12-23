@@ -46,7 +46,15 @@ function request(token: string, method: string, path: string, body?: unknown) {
 async function createEvent(token: string) {
 	const res = await request(token, "POST", "/api/events", event);
 	expect(res.status).toBe(201);
-	return ((await res.json()) as { id: string }).id;
+	const id = ((await res.json()) as { id: string }).id;
+	const published = await request(
+		token,
+		"POST",
+		`/api/events/${id}/publish`,
+		event,
+	);
+	expect(published.status).toBe(200);
+	return id;
 }
 
 async function addAttendee(token: string, eventId: string, body: unknown) {
@@ -159,6 +167,19 @@ describe("POST /registrations", () => {
 			{ name: "Nobody" },
 		);
 		expect(res.status).toBe(404);
+	});
+
+	it("rejects attendees on a draft", async () => {
+		const created = await request(organizer, "POST", "/api/events", event);
+		expect(created.status).toBe(201);
+		const id = ((await created.json()) as { id: string }).id;
+		const res = await request(
+			organizer,
+			"POST",
+			`/api/events/${id}/registrations`,
+			{ name: "Too soon" },
+		);
+		expect(res.status).toBe(409);
 	});
 });
 

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { client } from "../api";
+import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
+import { SignInPrompt } from "../components/SignInPrompt";
 
 type Event = { name: string; status: "draft" | "upcoming" | "completed" };
 
@@ -32,14 +34,23 @@ export function EventResultsPage() {
 	const [event, setEvent] = useState<Event | null>(null);
 	const [figures, setFigures] = useState<Figures | null>(null);
 	const [error, setError] = useState<string>();
+	const [needsAuth, setNeedsAuth] = useState(false);
 
 	useEffect(() => {
 		let current = true;
 		async function load() {
+			const headers = await getOrganizerAuthHeaders();
 			const [eventRes, figuresRes] = await Promise.all([
-				client.api.events[":id"].$get({ param: { id: eventId } }),
-				client.api.events[":eventId"].figures.$get({ param: { eventId } }),
+				client.api.events[":id"].$get({ param: { id: eventId } }, { headers }),
+				client.api.events[":eventId"].figures.$get(
+					{ param: { eventId } },
+					{ headers },
+				),
 			]);
+			if (isUnauthorized(eventRes) || isUnauthorized(figuresRes)) {
+				if (current) setNeedsAuth(true);
+				return;
+			}
 			if (!eventRes.ok) throw new Error(await failure(eventRes));
 			if (!figuresRes.ok) throw new Error(await failure(figuresRes));
 			const loaded = [await eventRes.json(), await figuresRes.json()];
@@ -54,6 +65,14 @@ export function EventResultsPage() {
 		};
 	}, [eventId]);
 
+	if (needsAuth) {
+		return (
+			<section>
+				<h1>Results</h1>
+				<SignInPrompt />
+			</section>
+		);
+	}
 	if (error) {
 		return (
 			<section>

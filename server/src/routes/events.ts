@@ -1,17 +1,24 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { toChanges, toEvent, toRow } from "../events/mapping.js";
 import {
-	changesDetails,
+	toEvent,
+	toPublishEvent,
+	toRow,
+	toUpdateEvent,
+} from "../events/mapping.js";
+import {
 	checkComplete,
+	checkPublish,
 	checkUpdate,
 	eventLocked,
+	updateTouchesDetails,
 } from "../events/rules.js";
 import {
 	CompleteEventSchema,
 	CreateEventSchema,
 	ListEventsQuerySchema,
+	PublishEventSchema,
 	UpdateEventSchema,
 } from "../events/schemas.js";
 import { apiError } from "../lib/errors.js";
@@ -107,6 +114,57 @@ export const eventsRoute = new Hono()
 			return c.json(toEvent(data), 200);
 		},
 	)
+	// POST /api/events/:id/publish
+	.post(
+		"/:id/publish",
+		requireOrganizer,
+		validate("json", PublishEventSchema),
+		async (c) => {
+			const id = z.uuid().safeParse(c.req.param("id"));
+			if (!id.success) return apiError(c, 404, "not_found", "Event not found");
+
+			const current = await c.var.db
+				.from("events")
+				.select("*")
+				.eq("id", id.data)
+				.maybeSingle();
+			if (current.error) {
+				throw new Error(`Reading event: ${current.error.message}`);
+			}
+			if (!current.data) {
+				return apiError(c, 404, "not_found", "Event not found");
+			}
+
+			const publish = c.req.valid("json");
+			const result = checkPublish(current.data, publish);
+			if (result && "conflict" in result) {
+				return apiError(c, 409, "conflict", result.conflict);
+			}
+			if (result && "errors" in result) {
+				return apiError(
+					c,
+					400,
+					"validation_error",
+					"Invalid request",
+					result.errors,
+				);
+			}
+
+			// The status filter makes a concurrent second publish match no row.
+			const { data, error } = await c.var.db
+				.from("events")
+				.update(toPublishEvent(publish))
+				.eq("id", id.data)
+				.eq("status", "draft")
+				.select()
+				.maybeSingle();
+			if (error) throw new Error(`Publishing event: ${error.message}`);
+			if (!data) {
+				return apiError(c, 409, "conflict", "The event is already published");
+			}
+			return c.json(toEvent(data), 200);
+		},
+	)
 	// PATCH /api/events/:id
 	.patch(
 		"/:id",
@@ -128,19 +186,19 @@ export const eventsRoute = new Hono()
 				return apiError(c, 404, "not_found", "Event not found");
 			}
 
-			const changes = c.req.valid("json");
+			const update = c.req.valid("json");
 			const locked = eventLocked(current.data);
-			if (locked && changesDetails(changes)) {
+			if (locked && updateTouchesDetails(update)) {
 				return apiError(c, 409, "conflict", locked);
 			}
-			const errors = checkUpdate(current.data, changes);
+			const errors = checkUpdate(current.data, update);
 			if (errors) {
 				return apiError(c, 400, "validation_error", "Invalid request", errors);
 			}
 
 			const { data, error } = await c.var.db
 				.from("events")
-				.update(toChanges(changes))
+				.update(toUpdateEvent(update))
 				.eq("id", id.data)
 				.select()
 				.single();

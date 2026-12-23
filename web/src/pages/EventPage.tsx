@@ -2,7 +2,8 @@ import { hasStarted } from "@event-planner/event-rules";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { client } from "../api";
-import { getOrganizerAuthHeaders } from "../auth";
+import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
+import { SignInPrompt } from "../components/SignInPrompt";
 import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
 import { CompleteEvent } from "./CompleteEvent";
 
@@ -12,7 +13,7 @@ type Event = {
 	endsAt: string | null;
 	revenue: number | null;
 	timezone: string;
-	location: string;
+	location: string | null;
 	status: "draft" | "upcoming" | "completed";
 };
 
@@ -61,6 +62,7 @@ export function EventPage() {
 	const [attendees, setAttendees] = useState<Attendee[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState<string>();
+	const [needsAuth, setNeedsAuth] = useState(false);
 	const [search, setSearch] = useState("");
 	const [editing, setEditing] = useState<Attendee | "new" | null>(null);
 	const [formError, setFormError] = useState<string>();
@@ -102,6 +104,10 @@ export function EventPage() {
 
 		const found = new Map<string, Attendee>();
 		for (const res of await Promise.all(requests)) {
+			if (isUnauthorized(res)) {
+				setNeedsAuth(true);
+				return [];
+			}
 			if (!res.ok) throw new Error((await failure(res)).message);
 			for (const a of (await res.json()) as Attendee[]) {
 				found.set(a.registrationId, a);
@@ -117,6 +123,10 @@ export function EventPage() {
 				{ param: { id: eventId } },
 				{ headers: await getOrganizerAuthHeaders() },
 			);
+			if (isUnauthorized(res)) {
+				if (current) setNeedsAuth(true);
+				return;
+			}
 			if (!res.ok) throw new Error((await failure(res)).message);
 			if (current) setEvent((await res.json()) as Event);
 		})().catch((e: Error) => current && setLoadError(e.message));
@@ -126,7 +136,13 @@ export function EventPage() {
 	}, [eventId]);
 
 	useEffect(() => {
+		if (!event || event.status === "draft") {
+			setAttendees([]);
+			setLoading(false);
+			return;
+		}
 		let current = true;
+		setLoading(true);
 		loadAttendees()
 			.then((list) => {
 				if (!current) return;
@@ -138,7 +154,7 @@ export function EventPage() {
 		return () => {
 			current = false;
 		};
-	}, [loadAttendees]);
+	}, [event, loadAttendees]);
 
 	async function setCheckIn(a: Attendee, checkedIn: boolean) {
 		const route =
@@ -188,6 +204,15 @@ export function EventPage() {
 		setAttendees(await loadAttendees());
 	}
 
+	if (needsAuth) {
+		return (
+			<section>
+				<h1>Event</h1>
+				<SignInPrompt />
+			</section>
+		);
+	}
+
 	if (loadError && !event) {
 		return (
 			<section>
@@ -198,24 +223,32 @@ export function EventPage() {
 	}
 
 	const locked = event?.status === "completed";
+	const listed = event?.status === "upcoming" || event?.status === "completed";
 
 	return (
 		<section>
 			<h1>{event?.name ?? "Event"}</h1>
 			{event && (
 				<p className="text-muted">
-					{formatStart(event)} · {event.location}
+					{formatStart(event)} · {event.location || "No location yet"}
 				</p>
 			)}
 
 			{event && (
 				<p>
-					<Link to={`/events/${eventId}/promote`}>Promote</Link>
-					{event.status !== "completed" && !hasStarted(event.startsAt) && (
+					{listed && (
 						<>
-							{" · "}
-							<Link to={`/events/${eventId}/edit`}>Edit event</Link>
+							<Link to={`/events/${eventId}/promote`}>Promote</Link>
+							{event.status !== "completed" && !hasStarted(event.startsAt) && (
+								<>
+									{" · "}
+									<Link to={`/events/${eventId}/edit`}>Edit event</Link>
+								</>
+							)}
 						</>
+					)}
+					{event.status === "draft" && !hasStarted(event.startsAt) && (
+						<Link to={`/events/${eventId}/edit`}>Edit event</Link>
 					)}
 				</p>
 			)}
@@ -228,100 +261,110 @@ export function EventPage() {
 				/>
 			)}
 
-			<h2>
-				Attendees ({attendees.length}) ·{" "}
-				{attendees.filter((a) => a.checkedInAt).length} checked in
-			</h2>
-			{locked && (
+			{event?.status === "draft" && (
 				<p className="text-muted">
-					This event is completed, so the list is read-only.{" "}
-					<Link to={`/events/${eventId}/results`}>View results</Link>
+					Publish this event to add attendees, check people in, or promote it.
 				</p>
 			)}
-			<div className="flex gap-2">
-				<input
-					type="search"
-					aria-label="Search name or registration ID"
-					placeholder="Search name or registration ID…"
-					value={search}
-					onChange={(e) => setSearch(e.target.value)}
-					className="w-full rounded border border-line bg-surface px-3 py-1.5 text-fg"
-				/>
-				<button
-					type="button"
-					disabled={locked}
-					onClick={() => setEditing("new")}
-					className="whitespace-nowrap rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-50"
-				>
-					+ Attendee
-				</button>
-			</div>
 
-			{editing && (
-				<AttendeeForm
-					key={editing === "new" ? "new" : editing.registrationId}
-					initial={editing === "new" ? undefined : editing}
-					submitLabel={editing === "new" ? "Add attendee" : "Save changes"}
-					error={formError}
-					fieldErrors={fieldErrors}
-					onSubmit={save}
-					onCancel={close}
-				/>
-			)}
-
-			{loadError && <p role="alert">{loadError}</p>}
-			{!loading && attendees.length === 0 && !loadError && (
-				<p className="text-muted">
-					{search.trim() ? "No attendees match." : "No attendees yet."}
-				</p>
-			)}
-			<ul className="m-0 mt-4 list-none divide-y divide-line rounded border border-line bg-surface p-0">
-				{attendees.map((a) => (
-					<li
-						key={a.registrationId}
-						className="flex items-center gap-4 px-4 py-2"
-					>
-						<span className="flex-1 font-semibold">{a.name}</span>
-						<code>{a.registrationId}</code>
-						<span className="w-20 text-muted">{a.source ?? "unknown"}</span>
-						{a.checkedInAt ? (
-							<>
-								<span>
-									✓ {event ? formatTime(a.checkedInAt, event.timezone) : ""}
-								</span>
-								<button
-									type="button"
-									disabled={locked}
-									onClick={() => setCheckIn(a, false)}
-									aria-label={`Undo check-in for ${a.name}`}
-									className="rounded border border-line px-3 py-1 disabled:opacity-50"
-								>
-									Undo
-								</button>
-							</>
-						) : (
-							<button
-								type="button"
-								disabled={locked}
-								onClick={() => setCheckIn(a, true)}
-								aria-label={`Check in ${a.name}`}
-								className="rounded bg-primary px-3 py-1 font-semibold text-primary-fg disabled:opacity-50"
-							>
-								Check in
-							</button>
-						)}
+			{listed && (
+				<>
+					<h2>
+						Attendees ({attendees.length}) ·{" "}
+						{attendees.filter((a) => a.checkedInAt).length} checked in
+					</h2>
+					{locked && (
+						<p className="text-muted">
+							This event is completed, so the list is read-only.{" "}
+							<Link to={`/events/${eventId}/results`}>View results</Link>
+						</p>
+					)}
+					<div className="flex gap-2">
+						<input
+							type="search"
+							aria-label="Search name or registration ID"
+							placeholder="Search name or registration ID…"
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+							className="w-full rounded border border-line bg-surface px-3 py-1.5 text-fg"
+						/>
 						<button
 							type="button"
 							disabled={locked}
-							onClick={() => setEditing(a)}
-							aria-label={`Edit ${a.name}`}
-							className="rounded border border-line px-3 py-1 disabled:opacity-50"
+							onClick={() => setEditing("new")}
+							className="whitespace-nowrap rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-50"
 						>
-							Edit
+							+ Attendee
 						</button>
-					</li>
-				))}
-			</ul>
+					</div>
+
+					{editing && (
+						<AttendeeForm
+							key={editing === "new" ? "new" : editing.registrationId}
+							initial={editing === "new" ? undefined : editing}
+							submitLabel={editing === "new" ? "Add attendee" : "Save changes"}
+							error={formError}
+							fieldErrors={fieldErrors}
+							onSubmit={save}
+							onCancel={close}
+						/>
+					)}
+
+					{loadError && <p role="alert">{loadError}</p>}
+					{!loading && attendees.length === 0 && !loadError && (
+						<p className="text-muted">
+							{search.trim() ? "No attendees match." : "No attendees yet."}
+						</p>
+					)}
+					<ul className="m-0 mt-4 list-none divide-y divide-line rounded border border-line bg-surface p-0">
+						{attendees.map((a) => (
+							<li
+								key={a.registrationId}
+								className="flex items-center gap-4 px-4 py-2"
+							>
+								<span className="flex-1 font-semibold">{a.name}</span>
+								<code>{a.registrationId}</code>
+								<span className="w-20 text-muted">{a.source ?? "unknown"}</span>
+								{a.checkedInAt ? (
+									<>
+										<span>
+											✓ {event ? formatTime(a.checkedInAt, event.timezone) : ""}
+										</span>
+										<button
+											type="button"
+											disabled={locked}
+											onClick={() => setCheckIn(a, false)}
+											aria-label={`Undo check-in for ${a.name}`}
+											className="rounded border border-line px-3 py-1 disabled:opacity-50"
+										>
+											Undo
+										</button>
+									</>
+								) : (
+									<button
+										type="button"
+										disabled={locked}
+										onClick={() => setCheckIn(a, true)}
+										aria-label={`Check in ${a.name}`}
+										className="rounded bg-primary px-3 py-1 font-semibold text-primary-fg disabled:opacity-50"
+									>
+										Check in
+									</button>
+								)}
+								<button
+									type="button"
+									disabled={locked}
+									onClick={() => setEditing(a)}
+									aria-label={`Edit ${a.name}`}
+									className="rounded border border-line px-3 py-1 disabled:opacity-50"
+								>
+									Edit
+								</button>
+							</li>
+						))}
+					</ul>
+				</>
+			)}
 		</section>
 	);
 }

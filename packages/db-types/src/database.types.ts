@@ -99,14 +99,14 @@ isOneToOne: true
                   ]
                 },"events": {
                   Row: {
-                    "category": Database["public"]['Enums']["event_category"],"created_at": string,"description": string | null,"ends_at": string | null,"format": Database["public"]['Enums']["event_format"],"id": string,"location": string,"name": string,"organizer_id": string,"registration_link": string | null,"revenue": number | null,"starts_at": string | null,"status": Database["public"]['Enums']["event_status"],"target_attendance": number,"ticket_price": number,"timezone": string,"updated_at": string
+                    "category": Database["public"]['Enums']["event_category"],"created_at": string,"description": string | null,"ends_at": string | null,"format": Database["public"]['Enums']["event_format"],"id": string,"location": string | null,"name": string,"organizer_id": string,"registration_link": string | null,"revenue": number | null,"starts_at": string | null,"status": Database["public"]['Enums']["event_status"],"target_attendance": number | null,"ticket_price": number,"timezone": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "category": Database["public"]['Enums']["event_category"],"created_at"?: string,"description"?: string | null,"ends_at"?: string | null,"format"?: Database["public"]['Enums']["event_format"],"id"?: string,"location": string,"name": string,"organizer_id": string,"registration_link"?: string | null,"revenue"?: number | null,"starts_at"?: string | null,"status"?: Database["public"]['Enums']["event_status"],"target_attendance": number,"ticket_price"?: number,"timezone": string,"updated_at"?: string
+                    "category": Database["public"]['Enums']["event_category"],"created_at"?: string,"description"?: string | null,"ends_at"?: string | null,"format"?: Database["public"]['Enums']["event_format"],"id"?: string,"location"?: string | null,"name": string,"organizer_id": string,"registration_link"?: string | null,"revenue"?: number | null,"starts_at"?: string | null,"status"?: Database["public"]['Enums']["event_status"],"target_attendance"?: number | null,"ticket_price"?: number,"timezone"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "category"?: Database["public"]['Enums']["event_category"],"created_at"?: string,"description"?: string | null,"ends_at"?: string | null,"format"?: Database["public"]['Enums']["event_format"],"id"?: string,"location"?: string,"name"?: string,"organizer_id"?: string,"registration_link"?: string | null,"revenue"?: number | null,"starts_at"?: string | null,"status"?: Database["public"]['Enums']["event_status"],"target_attendance"?: number,"ticket_price"?: number,"timezone"?: string,"updated_at"?: string
+                    "category"?: Database["public"]['Enums']["event_category"],"created_at"?: string,"description"?: string | null,"ends_at"?: string | null,"format"?: Database["public"]['Enums']["event_format"],"id"?: string,"location"?: string | null,"name"?: string,"organizer_id"?: string,"registration_link"?: string | null,"revenue"?: number | null,"starts_at"?: string | null,"status"?: Database["public"]['Enums']["event_status"],"target_attendance"?: number | null,"ticket_price"?: number,"timezone"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {

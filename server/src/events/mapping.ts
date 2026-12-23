@@ -3,7 +3,7 @@ import type {
 	TablesInsert,
 	TablesUpdate,
 } from "@event-planner/db-types";
-import type { CreateEvent, UpdateEvent } from "./schemas.js";
+import type { CreateEvent, PublishEvent, UpdateEvent } from "./schemas.js";
 
 export function toRow(
 	event: CreateEvent,
@@ -26,21 +26,37 @@ export function toRow(
 }
 
 // Fields that were not sent stay undefined, which leaves their columns alone.
-export function toChanges(changes: UpdateEvent): TablesUpdate<"events"> {
+export function toUpdateEvent(update: UpdateEvent): TablesUpdate<"events"> {
 	return {
-		name: changes.name,
-		starts_at: changes.startsAt,
-		ends_at: changes.endsAt,
-		timezone: changes.timezone,
-		location: changes.location,
-		description: changes.description,
-		category: changes.category,
-		format: changes.format,
-		target_attendance: changes.targetAttendance,
-		ticket_price: changes.ticketPrice,
-		registration_link: changes.registrationLink,
-		status: changes.status,
-		revenue: changes.revenue,
+		name: update.name,
+		starts_at: update.startsAt,
+		ends_at: update.endsAt,
+		timezone: update.timezone,
+		location: update.location,
+		description: update.description,
+		category: update.category,
+		format: update.format,
+		target_attendance: update.targetAttendance,
+		ticket_price: update.ticketPrice,
+		registration_link: update.registrationLink,
+		revenue: update.revenue,
+	};
+}
+
+export function toPublishEvent(publish: PublishEvent): TablesUpdate<"events"> {
+	return {
+		name: publish.name,
+		starts_at: publish.startsAt,
+		ends_at: publish.endsAt,
+		timezone: publish.timezone,
+		location: publish.location,
+		description: publish.description,
+		category: publish.category,
+		format: publish.format,
+		target_attendance: publish.targetAttendance,
+		ticket_price: publish.ticketPrice,
+		registration_link: publish.registrationLink,
+		status: "upcoming",
 	};
 }
 

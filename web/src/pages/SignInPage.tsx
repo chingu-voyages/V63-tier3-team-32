@@ -1,6 +1,7 @@
 import HCaptcha from "@hcaptcha/react-hcaptcha";
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { safeReturnTo } from "../auth";
 import { getSupabaseClient } from "../supabase";
 
 type SignInStatus = "verifying" | "signed_out" | "signing_in" | "signed_in";
@@ -8,6 +9,9 @@ type SignInStatus = "verifying" | "signed_out" | "signing_in" | "signed_in";
 const sitekey = import.meta.env.VITE_HCAPTCHA_SITE_KEY as string | undefined;
 
 export function SignInPage() {
+	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
+	const returnTo = safeReturnTo(searchParams.get("returnTo"));
 	const [status, setStatus] = useState<SignInStatus>("verifying");
 	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [captchaToken, setCaptchaToken] = useState<string>();
@@ -58,10 +62,14 @@ export function SignInPage() {
 			return;
 		}
 
-		setStatus(data.session ? "signed_in" : "signed_out");
 		if (!data.session) {
+			setStatus("signed_out");
 			setErrorMessage("Sign-in did not return a session.");
+			return;
 		}
+
+		setStatus("signed_in");
+		navigate(returnTo);
 	}
 
 	return (
@@ -111,10 +119,10 @@ export function SignInPage() {
 						You are signed in as a guest.
 					</p>
 					<Link
-						to="/events"
+						to={returnTo}
 						className="inline-block rounded bg-primary px-6 py-2 font-semibold text-primary-fg no-underline hover:opacity-90"
 					>
-						Continue to events
+						Continue
 					</Link>
 				</div>
 			)}

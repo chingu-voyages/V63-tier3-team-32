@@ -9,7 +9,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "../routes";
 
-const api = vi.hoisted(() => ({ create: vi.fn() }));
+const api = vi.hoisted(() => ({ create: vi.fn(), publish: vi.fn() }));
 
 vi.mock("../api", () => ({
 	client: {
@@ -17,7 +17,11 @@ vi.mock("../api", () => ({
 			events: {
 				$post: api.create,
 				$get: vi.fn(),
-				":id": { $get: vi.fn(), $patch: vi.fn() },
+				":id": {
+					$get: vi.fn(),
+					$patch: vi.fn(),
+					publish: { $post: api.publish },
+				},
 				":eventId": { registrations: { $get: vi.fn() } },
 			},
 		},
@@ -62,9 +66,12 @@ function fillRequired() {
 }
 
 const submit = () => fireEvent.submit(screen.getByLabelText(/^Name/));
+const publish = () =>
+	fireEvent.click(screen.getByRole("button", { name: "Save and publish" }));
 
 beforeEach(() => {
 	api.create.mockImplementation(() => reply({ id: "evt-9" }));
+	api.publish.mockImplementation(() => reply({ id: "evt-9" }));
 });
 
 afterEach(() => {
@@ -75,8 +82,10 @@ afterEach(() => {
 describe("new event page", () => {
 	it("marks the required fields and has placeholders", () => {
 		renderPage();
+		expect((screen.getByLabelText(/^Name/) as HTMLInputElement).required).toBe(
+			true,
+		);
 		for (const name of [
-			/^Name/,
 			/^Start date/,
 			/^Start time/,
 			/^End date/,
@@ -86,11 +95,14 @@ describe("new event page", () => {
 			/^Registration link/,
 		]) {
 			expect((screen.getByLabelText(name) as HTMLInputElement).required).toBe(
-				true,
+				false,
 			);
 		}
 		expect(
 			screen.getByLabelText(/^Name/).getAttribute("placeholder"),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Save and publish" }),
 		).toBeTruthy();
 	});
 
@@ -141,16 +153,30 @@ describe("new event page", () => {
 					endsAt: "2099-01-15T20:30:00.000Z",
 					timezone: "Europe/London",
 					location: "Library hall",
-					description: undefined,
 					category: "others",
 					format: "in_person",
 					targetAttendance: 60,
-					ticketPrice: undefined,
 					registrationLink: "https://example.com/register",
 				},
 			},
 			{ headers: { Authorization: "Bearer test-token" } },
 		);
+		expect(api.publish).not.toHaveBeenCalled();
+	});
+
+	it("saves a draft with only a name", async () => {
+		const router = renderPage();
+		type(/^Name/, "Spring Meetup");
+		submit();
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/events/evt-9"),
+		);
+		expect(api.create.mock.calls[0]?.[0].json).toMatchObject({
+			name: "Spring Meetup",
+		});
+		expect(api.create.mock.calls[0]?.[0].json.startsAt).toBeUndefined();
+		expect(api.publish).not.toHaveBeenCalled();
 	});
 
 	it("sends the optional fields, reading the times in the chosen timezone", async () => {
@@ -179,29 +205,52 @@ describe("new event page", () => {
 		});
 	});
 
-	it("does not send without a registration link", async () => {
+	it("saves without a registration link", async () => {
 		renderPage();
 		type(/^Name/, "Spring Meetup");
-		type(/^Start date/, "2099-01-15");
-		type(/^Start time/, "18:30");
-		type(/^Location/, "Library hall");
-		type(/^Expected attendance/, "60");
 		submit();
-		expect(await screen.findByText("Required")).toBeTruthy();
-		expect(api.create).not.toHaveBeenCalled();
+		await waitFor(() => expect(api.create).toHaveBeenCalled());
+		expect(api.create.mock.calls[0]?.[0].json.registrationLink).toBeUndefined();
 	});
 
 	it("does not send an incomplete end", async () => {
 		renderPage();
 		type(/^Name/, "Spring Meetup");
-		type(/^Start date/, "2099-01-15");
-		type(/^Start time/, "18:30");
-		type(/^Location/, "Library hall");
-		type(/^Expected attendance/, "60");
-		type(/^Registration link/, "https://example.com/register");
+		type(/^End date/, "2099-01-15");
 		submit();
 		expect(await screen.findByText("Enter an end date and time")).toBeTruthy();
 		expect(api.create).not.toHaveBeenCalled();
+	});
+
+	it("does not publish without the listing fields", async () => {
+		renderPage();
+		type(/^Name/, "Spring Meetup");
+		publish();
+		expect(await screen.findByText("Enter a start date and time")).toBeTruthy();
+		expect(api.create).not.toHaveBeenCalled();
+		expect(api.publish).not.toHaveBeenCalled();
+	});
+
+	it("creates then publishes, and never publishes without an id", async () => {
+		const router = renderPage();
+		fillRequired();
+		publish();
+
+		await waitFor(() =>
+			expect(router.state.location.pathname).toBe("/events/evt-9"),
+		);
+		expect(api.create).toHaveBeenCalled();
+		expect(api.publish).toHaveBeenCalledWith(
+			{
+				param: { id: "evt-9" },
+				json: expect.objectContaining({
+					name: "Spring Meetup",
+					location: "Library hall",
+					registrationLink: "https://example.com/register",
+				}),
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("does not send an incomplete start", async () => {
@@ -281,6 +330,23 @@ describe("new event page", () => {
 		type(/^Location/, "https://zoom.us/j/123456");
 		submit();
 		await waitFor(() => expect(api.create).toHaveBeenCalled());
+	});
+
+	it("asks the user to sign in when save returns 401", async () => {
+		api.create.mockImplementation(() =>
+			Promise.resolve({
+				ok: false,
+				status: 401,
+				json: () => Promise.resolve({ error: { message: "Sign in required" } }),
+			}),
+		);
+		renderPage();
+		fillRequired();
+		submit();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe("/sign-in?returnTo=%2Fevents%2Fnew");
 	});
 
 	it("goes back to the list on Cancel", () => {
