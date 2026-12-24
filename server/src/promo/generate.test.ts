@@ -13,10 +13,10 @@ vi.mock("../ai/client.js", () => ({
 
 import { getModelResponse as mockedGetModelResponse } from "../ai/client.js";
 import {
+	EventNotPublishedError,
 	generatePromoDraft,
 	generatePromoDraftForEvent,
 	PromoDetailsMissingError,
-	PromoNotUpcomingError,
 } from "./generate.js";
 import { getEventPromotionDetails } from "./mapping.js";
 import {
@@ -275,7 +275,7 @@ describe("generatePromoDraftForEvent", () => {
 
 		await expect(
 			generatePromoDraftForEvent(db, event().id),
-		).rejects.toBeInstanceOf(PromoNotUpcomingError);
+		).rejects.toBeInstanceOf(EventNotPublishedError);
 		expect(getModelResponse).not.toHaveBeenCalled();
 	});
 

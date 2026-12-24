@@ -23,10 +23,10 @@ vi.mock("../middleware/auth.js", () => ({
 
 import { ModelCallError } from "../ai/errors.js";
 import {
+	EventNotPublishedError,
 	PromoDetailsMissingError,
 	PromoEventNotFoundError,
 	PromoGenerationError,
-	PromoNotUpcomingError,
 } from "../promo/generate.js";
 import { promotionsRoute } from "./promotions.js";
 
@@ -147,7 +147,7 @@ describe("POST /api/events/:eventId/promotions", () => {
 
 	it("returns 409 when the event is still a draft", async () => {
 		generatePromoDraftForEvent.mockRejectedValueOnce(
-			new PromoNotUpcomingError(),
+			new EventNotPublishedError(),
 		);
 
 		const res = await postPromotions(`/api/events/${eventId}/promotions`);
