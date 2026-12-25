@@ -422,4 +422,18 @@ describe("promote page revise", () => {
 			"",
 		);
 	});
+
+	it("asks the user to sign in when loading the brief returns unauthorized", async () => {
+		promoApi.fetchPreferences.mockResolvedValue({ status: "unauthorized" });
+		const router = createMemoryRouter(routes, {
+			initialEntries: ["/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote"],
+		});
+		render(<RouterProvider router={router} />);
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe(
+			"/sign-in?returnTo=%2Fevents%2F16fd2706-8baf-433b-82eb-8c7fada847da%2Fpromote",
+		);
+	});
 });

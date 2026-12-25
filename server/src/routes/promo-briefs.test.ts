@@ -46,12 +46,18 @@ function request(token: string, method: string, path: string, body?: unknown) {
 }
 
 async function createEvent(token: string, overrides = {}) {
-	const res = await request(token, "POST", "/api/events", {
-		...event,
-		...overrides,
-	});
+	const body = { ...event, ...overrides };
+	const res = await request(token, "POST", "/api/events", body);
 	expect(res.status).toBe(201);
-	return ((await res.json()) as { id: string }).id;
+	const id = ((await res.json()) as { id: string }).id;
+	const published = await request(
+		token,
+		"POST",
+		`/api/events/${id}/publish`,
+		body,
+	);
+	expect(published.status).toBe(200);
+	return id;
 }
 
 function promoPath(eventId: string) {
@@ -206,5 +212,13 @@ describe("GET/PUT /api/events/:eventId/promo-brief", () => {
 		expect(await res.json()).toMatchObject({
 			error: { code: "validation_error" },
 		});
+	});
+
+	it("rejects a brief on a draft", async () => {
+		const created = await request(organizer, "POST", "/api/events", event);
+		expect(created.status).toBe(201);
+		const id = ((await created.json()) as { id: string }).id;
+		const res = await request(organizer, "PUT", promoPath(id), brief);
+		expect(res.status).toBe(409);
 	});
 });

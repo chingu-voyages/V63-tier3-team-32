@@ -23,6 +23,7 @@ vi.mock("../middleware/auth.js", () => ({
 
 import { ModelCallError } from "../ai/errors.js";
 import {
+	EventNotPublishedError,
 	PromoDetailsMissingError,
 	PromoEventNotFoundError,
 	PromoGenerationError,
@@ -141,6 +142,19 @@ describe("POST /api/events/:eventId/promotions", () => {
 		expect(res.status).toBe(404);
 		expect(await res.json()).toMatchObject({
 			error: { code: "not_found" },
+		});
+	});
+
+	it("returns 409 when the event is still a draft", async () => {
+		generatePromoDraftForEvent.mockRejectedValueOnce(
+			new EventNotPublishedError(),
+		);
+
+		const res = await postPromotions(`/api/events/${eventId}/promotions`);
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			error: { code: "conflict" },
 		});
 	});
 

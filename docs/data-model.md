@@ -64,19 +64,20 @@ A Comparison is not stored (see [Derived shapes](#derived-shapes)).
 | `name` | text | yes | Human-readable title of the event | Display across UI, promotions, and AI narratives. |
 | `starts_at` | timestamptz | to leave Draft | Exact UTC start date and time; null while Draft | Scheduling, countdowns, lead-time calculations, and chronological comparisons. |
 | `ends_at` | timestamptz | to leave Draft | Exact UTC end date and time; null while Draft | Computes event duration and defines when the event window closes; must be after `starts_at`. |
-| `timezone` | text | yes | IANA zone name, for example `America/Chicago` | Renders local date/time accurately and supports day-of-week / time-of-day analysis in local time. |
-| `location` | text | yes | Physical address or meeting/conference URL | Tells attendees where to go or how to join|
+| `timezone` | text | yes | IANA zone name, for example `America/Chicago`; default `UTC` | Renders local date/time accurately and supports day-of-week / time-of-day analysis in local time. |
+| `location` | text | to leave Draft | Physical address or meeting/conference URL; null while Draft | Tells attendees where to go or how to join|
 | `format` | event_format | yes | `online` \| `in_person` \| `hybrid`; default `in_person` | Major quantitative variable for turnout and show-up rate comparisons across formats. |
 | `description` | text | no | Free-text summary of what the event covers | Context for attendees, promo copy generation, and AI post-event analysis. |
 | `category` | event_category | yes | `educational` \| `brand_promotion` \| `tech` \| `wellness_and_fitness` \| `others` | Enables apples-to-apples benchmarking within the same event type. |
-| `target_attendance` | integer | yes | Expected / goal headcount, `>= 0` | Baseline for success: `performanceVsTarget = attendees / target_attendance`. |
-| `registration_link` | text | no | External sign-up URL; the app does not host sign-up | Included in generated promotions (`PromoGateResult` checks this) when registration is external. |
+| `target_attendance` | integer | to leave Draft | Expected / goal headcount, `>= 0`; null while Draft | Baseline for success: `performanceVsTarget = attendees / target_attendance`. |
+| `registration_link` | text | to leave Draft | External sign-up URL; the app does not host sign-up; null while Draft | Included in generated promotions (`PromoGateResult` checks this) when registration is external. |
 | `status` | event_status | yes | `draft` \| `upcoming` \| `completed`; default `draft` | Enforces workflow integrity so historical analytics cannot be corrupted after an event ends. |
 | `ticket_price` | numeric(12,2) | yes | Flat face-value price per ticket, `>= 0`; default `0` (free) | Separates free vs. paid turnout behavior |
 | `revenue` | numeric(12,2) | no | Optional organizer-entered actual revenue on completion, `>= 0` | Source for `EventFigures.totalRevenue`; remains null until actual revenue is entered. |
 
 **Invariants**
-- `starts_at`, `ends_at`, and `location` must be non-null and `ends_at > starts_at` before `status` leaves `draft` (check constraint).
+- `starts_at`, `ends_at`, `location`, `target_attendance`, and `registration_link` must be non-null (and location / registration link non-blank) and `ends_at > starts_at` before `status` leaves `draft` (check constraint and trigger).
+- Registrations and Check-ins are allowed only while the Event is `upcoming` (trigger).
 - Moving to `completed` locks that Event's Registrations and Check-ins (trigger).
 - Moving from `completed` back to `upcoming` is allowed only while no `analyses` row exists (trigger).
 - Deleting is allowed only in `draft`; Completed Events can never be deleted (trigger or policy, per build plan slices 1 and 5).
@@ -108,7 +109,7 @@ A Comparison is not stored (see [Derived shapes](#derived-shapes)).
 - `name` is not unique; multiple registrants may share a name.
 - A second Check-in on a checked-in Registration is rejected or a no-op, never a second timestamp (server and trigger).
 - Only the Organizer can clear `checked_in_at` (reversal).
-- Writes are blocked once the Event is `completed` (trigger).
+- Writes are allowed only while the Event is `upcoming` (trigger). Drafts and Completed events reject inserts and updates.
 
 **Stretch Goals**
 - `checked_in_via` (`organizer` \| `self`): how check-in was recorded; deferred with Self Check-in.

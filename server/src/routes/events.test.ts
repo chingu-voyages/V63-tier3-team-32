@@ -59,6 +59,14 @@ function patch(token: string, id: string, body: unknown) {
 	});
 }
 
+function publish(token: string, id: string, body: unknown = {}) {
+	return app.request(`/api/events/${id}/publish`, {
+		method: "POST",
+		headers: { ...auth(token), "Content-Type": "application/json" },
+		body: typeof body === "string" ? body : JSON.stringify(body),
+	});
+}
+
 // Organizers cannot write analyses, so tests use the secret key for them.
 function admin() {
 	return createClient(
@@ -86,6 +94,8 @@ describe("authentication", () => {
 		["GET", "/api/events"],
 		["GET", `/api/events/${id}`],
 		["POST", "/api/events"],
+		["POST", `/api/events/${id}/publish`],
+		["PATCH", `/api/events/${id}`],
 	])("%s %s needs a token", async (method, path) => {
 		const res = await app.request(path, { method });
 		expect(res.status).toBe(401);
@@ -118,6 +128,24 @@ describe("POST /api/events", () => {
 		expect(body).not.toHaveProperty("organizerId");
 	});
 
+	it("creates a draft from a name alone", async () => {
+		const res = await create(organizer, { name: "Name Only Meetup" });
+		expect(res.status).toBe(201);
+		expect(await res.json()).toMatchObject({
+			name: "Name Only Meetup",
+			status: "draft",
+			startsAt: null,
+			endsAt: null,
+			location: null,
+			targetAttendance: null,
+			registrationLink: null,
+			timezone: "UTC",
+			category: "others",
+			format: "in_person",
+			ticketPrice: 0,
+		});
+	});
+
 	it("keeps every optional field", async () => {
 		const res = await create(organizer, full);
 		expect(res.status).toBe(201);
@@ -148,14 +176,12 @@ describe("POST /api/events", () => {
 		});
 	});
 
-	it("reports every missing required field", async () => {
+	it("requires a name", async () => {
 		const res = await create(organizer, {});
 		expect(res.status).toBe(400);
 		const body = (await res.json()) as { error: { fields: object } };
 		expect(body).toMatchObject({ error: { code: "validation_error" } });
-		expect(Object.keys(body.error.fields).sort()).toEqual(
-			Object.keys(minimal).sort(),
-		);
+		expect(Object.keys(body.error.fields)).toEqual(["name"]);
 	});
 
 	it.each([
@@ -317,6 +343,7 @@ describe("PATCH /api/events/:id", () => {
 		const id = await createId(organizer, full);
 		const cleared = {
 			description: null,
+			startsAt: null,
 			endsAt: null,
 			registrationLink: null,
 		};
@@ -329,7 +356,6 @@ describe("PATCH /api/events/:id", () => {
 		["name", null],
 		["name", " "],
 		["name", "12345"],
-		["startsAt", null],
 		["targetAttendance", -1],
 		["targetAttendance", 0],
 		["registrationLink", "https://g.."],
@@ -337,6 +363,7 @@ describe("PATCH /api/events/:id", () => {
 		["category", null],
 		["status", "completed"],
 		["status", "draft"],
+		["status", "upcoming"],
 		["revenue", 10],
 		["organizer_id", "00000000-0000-0000-0000-000000000000"],
 	])("rejects %s = %j", async (field, value) => {
@@ -362,40 +389,28 @@ describe("PATCH /api/events/:id", () => {
 		await expectFieldError(await patch(organizer, id, changes), "endsAt");
 	});
 
-	it("publishes a draft that has an end", async () => {
+	it("does not publish through PATCH", async () => {
 		const id = await createId(organizer, full);
-		const res = await patch(organizer, id, { status: "upcoming" });
-		expect(res.status).toBe(200);
-		expect(await res.json()).toMatchObject({ status: "upcoming" });
-		const again = await patch(organizer, id, { status: "upcoming" });
-		expect(again.status).toBe(200);
-	});
-
-	it("publishes with the end sent in the same request", async () => {
-		const id = await createId(organizer, minimal);
-		await patch(organizer, id, { endsAt: null });
-		const res = await patch(organizer, id, {
-			status: "upcoming",
-			endsAt: full.endsAt,
-		});
-		expect(res.status).toBe(200);
-	});
-
-	it("will not publish without an end", async () => {
-		const id = await createId(organizer, minimal);
-		await patch(organizer, id, { endsAt: null });
 		await expectFieldError(
 			await patch(organizer, id, { status: "upcoming" }),
-			"endsAt",
+			"status",
 		);
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ status: "draft" });
 	});
 
-	it("will not clear the end of a published event", async () => {
+	it.each([
+		"startsAt",
+		"endsAt",
+		"location",
+		"targetAttendance",
+		"registrationLink",
+	])("will not clear %s on a published event", async (field) => {
 		const id = await createId(organizer, full);
-		await patch(organizer, id, { status: "upcoming" });
+		expect((await publish(organizer, id)).status).toBe(200);
 		await expectFieldError(
-			await patch(organizer, id, { endsAt: null }),
-			"endsAt",
+			await patch(organizer, id, { [field]: null }),
+			field,
 		);
 	});
 
@@ -496,13 +511,13 @@ describe("POST /api/events/:id/complete", () => {
 
 	async function endedEvent() {
 		const id = await createId(organizer, minimal);
+		const published = await publish(organizer, id);
+		expect(published.status).toBe(200);
 		const moved = await admin()
 			.from("events")
 			.update({ starts_at: past.startsAt, ends_at: past.endsAt })
 			.eq("id", id);
 		expect(moved.error).toBeNull();
-		const res = await patch(organizer, id, { status: "upcoming" });
-		expect(res.status).toBe(200);
 		return id;
 	}
 
@@ -552,7 +567,7 @@ describe("POST /api/events/:id/complete", () => {
 			startsAt: "2099-01-10T18:00:00+00:00",
 			endsAt: "2099-01-10T20:00:00+00:00",
 		});
-		await patch(organizer, id, { status: "upcoming" });
+		expect((await publish(organizer, id)).status).toBe(200);
 		const res = await complete(organizer, id, { revenue: 1 });
 		expect(res.status).toBe(409);
 		expect(await res.json()).toMatchObject({
@@ -628,5 +643,88 @@ describe("POST /api/events/:id/complete", () => {
 	it("does not accept revenue when creating an event", async () => {
 		const res = await create(organizer, { ...minimal, revenue: 5 });
 		expect(res.status).toBe(400);
+	});
+});
+
+describe("POST /api/events/:id/publish", () => {
+	it("publishes an existing draft and never inserts another row", async () => {
+		const id = await createId(organizer, { name: "Publish Me" });
+		const before = await get(organizer);
+		const listed = (await before.json()) as { id: string }[];
+		const res = await publish(organizer, id, full);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			id,
+			...full,
+			status: "upcoming",
+		});
+		const after = await get(organizer);
+		expect(
+			((await after.json()) as { id: string }[]).map((e) => e.id).sort(),
+		).toEqual(listed.map((e) => e.id).sort());
+	});
+
+	it("publishes a draft that already has the listing fields", async () => {
+		const id = await createId(organizer, full);
+		const res = await publish(organizer, id);
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({ id, status: "upcoming" });
+	});
+
+	it("will not publish without the listing fields", async () => {
+		const id = await createId(organizer, { name: "Incomplete Draft" });
+		const res = await publish(organizer, id);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: {
+					startsAt: expect.any(String),
+					endsAt: expect.any(String),
+					location: expect.any(String),
+					targetAttendance: expect.any(String),
+					registrationLink: expect.any(String),
+				},
+			},
+		});
+	});
+
+	it("rejects a missing id, a completed event, a started event and a second publish", async () => {
+		expect((await publish(organizer, "nope")).status).toBe(404);
+		expect(
+			(await publish(organizer, "00000000-0000-0000-0000-000000000000")).status,
+		).toBe(404);
+
+		const started = await createId(organizer, full);
+		expect((await publish(organizer, started)).status).toBe(200);
+		const moved = await admin()
+			.from("events")
+			.update({
+				starts_at: "2026-01-10T18:00:00+00:00",
+				ends_at: "2026-01-10T20:00:00+00:00",
+			})
+			.eq("id", started);
+		expect(moved.error).toBeNull();
+		expect((await publish(organizer, started)).status).toBe(409);
+
+		const completed = await createId(organizer, full);
+		expect((await publish(organizer, completed)).status).toBe(200);
+		const done = await admin()
+			.from("events")
+			.update({ status: "completed", revenue: 1 })
+			.eq("id", completed);
+		expect(done.error).toBeNull();
+		expect((await publish(organizer, completed)).status).toBe(409);
+
+		const again = await createId(organizer, full);
+		expect((await publish(organizer, again)).status).toBe(200);
+		expect((await publish(organizer, again)).status).toBe(409);
+	});
+
+	it("does not find another Organizer's event", async () => {
+		const id = await createId(organizer, full);
+		expect((await publish(other, id, full)).status).toBe(404);
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ status: "draft" });
 	});
 });

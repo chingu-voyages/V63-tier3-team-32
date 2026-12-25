@@ -60,6 +60,13 @@ export class PromoDetailsMissingError extends Error {
 	}
 }
 
+export class EventNotPublishedError extends Error {
+	constructor() {
+		super("Publish the event before promoting it");
+		this.name = "EventNotPublishedError";
+	}
+}
+
 function stripMarkdownFences(text: string): string {
 	const trimmed = text.trim();
 	const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
@@ -154,6 +161,7 @@ export async function generatePromoDraftForEvent(
 
 	if (eventError) throw new Error(`Reading event: ${eventError.message}`);
 	if (!event) throw new PromoEventNotFoundError(eventId);
+	if (event.status !== "upcoming") throw new EventNotPublishedError();
 
 	const res = verifyDraftGenerationInputDetails(event);
 	if (!res.ok) throw new PromoDetailsMissingError(res.missing);

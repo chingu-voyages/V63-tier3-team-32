@@ -26,8 +26,8 @@ function isTimeZone(value: string) {
 	}
 }
 
-// Shared by create and update. Defaults are added only on create, so that an
-// update never resets a field that was not sent.
+// Shared by create, update and publish. Defaults are added only on create, so
+// that an update never resets a field that was not sent.
 const fields = {
 	name: requiredText.refine(hasLetter, NAME_NEEDS_LETTER),
 	startsAt: dateTime,
@@ -49,43 +49,94 @@ const fields = {
 // Only a completed event has revenue, so it is not part of create.
 const revenue = z.number().min(0).max(9_999_999_999.99).multipleOf(0.01);
 
+function addTimeAndVenueIssues(
+	event: {
+		startsAt?: string | null;
+		endsAt?: string | null;
+		timezone?: string;
+		location?: string | null;
+		format?: string;
+	},
+	ctx: z.RefinementCtx,
+	fallbackTimezone = "UTC",
+) {
+	const timezone = event.timezone ?? fallbackTimezone;
+	const comparable =
+		isTimeZone(timezone) &&
+		(event.startsAt == null || dateTime.safeParse(event.startsAt).success) &&
+		(event.endsAt == null || dateTime.safeParse(event.endsAt).success);
+	if (comparable && (event.startsAt || event.endsAt)) {
+		const times = timeErrors({
+			startsAt: event.startsAt,
+			endsAt: event.endsAt,
+			timezone,
+		});
+		for (const [path, message] of Object.entries(times)) {
+			ctx.addIssue({ code: "custom", path: [path], message });
+		}
+	}
+	if (event.location) {
+		const venue = venueError(event.format ?? "in_person", event.location);
+		if (venue) {
+			ctx.addIssue({ code: "custom", path: ["location"], message: venue });
+		}
+	}
+}
+
 export const CreateEventSchema = z
 	.strictObject({
-		...fields,
+		name: fields.name,
+		startsAt: fields.startsAt.optional(),
+		endsAt: fields.endsAt.optional(),
+		timezone: fields.timezone.default("UTC"),
+		location: fields.location.optional(),
 		description: fields.description.optional(),
 		category: fields.category.default("others"),
 		format: fields.format.default("in_person"),
+		targetAttendance: fields.targetAttendance.optional(),
 		ticketPrice: fields.ticketPrice.default(0),
+		registrationLink: fields.registrationLink.optional(),
 	})
 	.superRefine((event, ctx) => {
 		// This still runs when a field above has failed, and dates cannot be
 		// compared in an unknown timezone or from a malformed value.
-		const comparable =
-			isTimeZone(event.timezone) &&
-			dateTime.safeParse(event.startsAt).success &&
-			dateTime.safeParse(event.endsAt).success;
-		const times = comparable ? timeErrors(event) : {};
-		for (const [path, message] of Object.entries(times)) {
-			ctx.addIssue({ code: "custom", path: [path], message });
-		}
-		const venue = venueError(event.format, event.location);
-		if (venue) {
-			ctx.addIssue({ code: "custom", path: ["location"], message: venue });
-		}
+		addTimeAndVenueIssues(event, ctx);
 	});
 
 export const UpdateEventSchema = z
 	.strictObject({
 		...fields,
 		revenue,
+		startsAt: fields.startsAt.nullable(),
 		endsAt: fields.endsAt.nullable(),
+		location: fields.location.nullable(),
 		description: fields.description.nullable(),
+		targetAttendance: fields.targetAttendance.nullable(),
 		registrationLink: fields.registrationLink.nullable(),
-		// Publishing is the only status change made through an update.
-		status: z.literal("upcoming"),
 	})
 	.partial()
 	.refine((e) => Object.keys(e).length > 0, "Nothing to change");
+
+// Publish writes the form fields, then lists the event. Omitted fields keep
+// the values already stored on the draft.
+export const PublishEventSchema = z
+	.strictObject({
+		name: fields.name,
+		startsAt: fields.startsAt,
+		endsAt: fields.endsAt,
+		timezone: fields.timezone,
+		location: fields.location,
+		description: fields.description.nullable(),
+		category: fields.category,
+		format: fields.format,
+		targetAttendance: fields.targetAttendance,
+		ticketPrice: fields.ticketPrice,
+		registrationLink: fields.registrationLink,
+	})
+	.partial()
+	.superRefine((event, ctx) => {
+		addTimeAndVenueIssues(event, ctx);
+	});
 
 export const CompleteEventSchema = z.strictObject({
 	revenue,
@@ -98,3 +149,4 @@ export const ListEventsQuerySchema = z.object({
 export type CreateEvent = z.infer<typeof CreateEventSchema>;
 export type CompleteEvent = z.infer<typeof CompleteEventSchema>;
 export type UpdateEvent = z.infer<typeof UpdateEventSchema>;
+export type PublishEvent = z.infer<typeof PublishEventSchema>;

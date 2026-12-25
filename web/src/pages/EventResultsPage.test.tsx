@@ -5,6 +5,16 @@ import { routes } from "../routes";
 
 const api = vi.hoisted(() => ({ getEvent: vi.fn(), figures: vi.fn() }));
 
+vi.mock("../supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			getSession: async () => ({
+				data: { session: { access_token: "test-token" } },
+			}),
+		},
+	}),
+}));
+
 vi.mock("../api", () => ({
 	client: {
 		api: {
@@ -129,6 +139,23 @@ describe("event results page", () => {
 		renderPage();
 		expect((await screen.findByRole("alert")).textContent).toBe(
 			"Event not found",
+		);
+	});
+
+	it("asks the user to sign in when the figures request returns 401", async () => {
+		api.figures.mockImplementation(() =>
+			Promise.resolve({
+				ok: false,
+				status: 401,
+				json: () => Promise.resolve({ error: { message: "Sign in required" } }),
+			}),
+		);
+		renderPage();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe(
+			"/sign-in?returnTo=%2Fevents%2F16fd2706-8baf-433b-82eb-8c7fada847da%2Fresults",
 		);
 	});
 });

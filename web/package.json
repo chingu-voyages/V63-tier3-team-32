@@ -7,7 +7,7 @@
 		"dev": "vite",
 		"build": "tsc --noEmit && vite build",
 		"typecheck": "tsc --noEmit",
-		"test": "vitest run"
+		"test": "VITE_HCAPTCHA_SITE_KEY=10000000-ffff-ffff-ffff-000000000001 vitest run"
 	},
 	"dependencies": {
 		"@event-planner/db-types": "workspace:*",

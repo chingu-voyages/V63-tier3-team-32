@@ -436,8 +436,28 @@ describe("event page attendees", () => {
 	it("does not offer completion for a draft", async () => {
 		api.getEvent.mockImplementation(() => reply({ ...event, status: "draft" }));
 		renderPage();
-		await screen.findByText("Ada Lovelace");
+		expect(
+			await screen.findByRole("heading", { name: "Spring Meetup" }),
+		).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Complete event" })).toBeNull();
+	});
+
+	it("hides attendees, check-in and Promote until the event is upcoming", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({ ...event, status: "draft", location: null, startsAt: null }),
+		);
+		renderPage();
+		expect(
+			await screen.findByRole("heading", { name: "Spring Meetup" }),
+		).toBeTruthy();
+		expect(screen.getByText(/No location yet/)).toBeTruthy();
+		expect(screen.queryByRole("link", { name: "Promote" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "+ Attendee" })).toBeNull();
+		expect(screen.queryByText("Ada Lovelace")).toBeNull();
+		expect(
+			screen.getByRole("link", { name: "Edit event" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/edit");
+		expect(api.list).not.toHaveBeenCalled();
 	});
 
 	it("shows the server's message when completing fails", async () => {
@@ -486,5 +506,22 @@ describe("event page attendees", () => {
 			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
 			json: { revenue: 120.25 },
 		});
+	});
+
+	it("asks the user to sign in when loading the event returns 401", async () => {
+		api.getEvent.mockImplementation(() =>
+			Promise.resolve({
+				ok: false,
+				status: 401,
+				json: () => Promise.resolve({ error: { message: "Sign in required" } }),
+			}),
+		);
+		renderPage();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe(
+			"/sign-in?returnTo=%2Fevents%2F16fd2706-8baf-433b-82eb-8c7fada847da",
+		);
 	});
 });

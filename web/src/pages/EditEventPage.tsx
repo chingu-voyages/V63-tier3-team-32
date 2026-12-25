@@ -2,7 +2,8 @@ import { hasStarted } from "@event-planner/event-rules";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { client } from "../api";
-import { getOrganizerAuthHeaders } from "../auth";
+import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
+import { SignInPrompt } from "../components/SignInPrompt";
 import {
 	EventForm,
 	type EventFormPayload,
@@ -23,11 +24,36 @@ async function failure(res: Response) {
 	};
 }
 
+function publishBody(data: EventFormPayload) {
+	return {
+		name: data.name,
+		timezone: data.timezone,
+		category: data.category,
+		format: data.format,
+		...(data.startsAt ? { startsAt: data.startsAt } : {}),
+		...(data.endsAt ? { endsAt: data.endsAt } : {}),
+		...(data.location ? { location: data.location } : {}),
+		...(data.description !== undefined
+			? { description: data.description }
+			: {}),
+		...(data.targetAttendance != null
+			? { targetAttendance: data.targetAttendance }
+			: {}),
+		...(data.ticketPrice !== undefined
+			? { ticketPrice: data.ticketPrice }
+			: {}),
+		...(data.registrationLink
+			? { registrationLink: data.registrationLink }
+			: {}),
+	};
+}
+
 export function EditEventPage() {
 	const { eventId = "" } = useParams();
 	const navigate = useNavigate();
 	const [event, setEvent] = useState<Event | null>(null);
 	const [loadError, setLoadError] = useState<string>();
+	const [needsAuth, setNeedsAuth] = useState(false);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [formError, setFormError] = useState<string>();
 	const [saving, setSaving] = useState(false);
@@ -39,6 +65,10 @@ export function EditEventPage() {
 				{ param: { id: eventId } },
 				{ headers: await getOrganizerAuthHeaders() },
 			);
+			if (isUnauthorized(res)) {
+				if (current) setNeedsAuth(true);
+				return;
+			}
 			if (!res.ok) throw new Error((await failure(res)).message);
 			if (current) setEvent((await res.json()) as Event);
 		})().catch((e: Error) => current && setLoadError(e.message));
@@ -56,6 +86,10 @@ export function EditEventPage() {
 				{ param: { id: eventId }, json: data },
 				{ headers: await getOrganizerAuthHeaders() },
 			);
+			if (isUnauthorized(res)) {
+				setNeedsAuth(true);
+				return;
+			}
 			if (!res.ok) {
 				const body = await failure(res);
 				setErrors(body.fields);
@@ -66,6 +100,40 @@ export function EditEventPage() {
 		} finally {
 			setSaving(false);
 		}
+	}
+
+	async function publish(data: EventFormPayload) {
+		setSaving(true);
+		setFormError(undefined);
+		setErrors({});
+		try {
+			const res = await client.api.events[":id"].publish.$post(
+				{ param: { id: eventId }, json: publishBody(data) },
+				{ headers: await getOrganizerAuthHeaders() },
+			);
+			if (isUnauthorized(res)) {
+				setNeedsAuth(true);
+				return;
+			}
+			if (!res.ok) {
+				const body = await failure(res);
+				setErrors(body.fields);
+				setFormError(body.message);
+				return;
+			}
+			navigate(`/events/${eventId}`);
+		} finally {
+			setSaving(false);
+		}
+	}
+
+	if (needsAuth) {
+		return (
+			<section>
+				<h1>Edit event</h1>
+				<SignInPrompt />
+			</section>
+		);
 	}
 
 	if (loadError && !event) {
@@ -100,10 +168,11 @@ export function EditEventPage() {
 				<EventForm
 					initialValues={event}
 					onSubmit={submit}
+					onPublish={event.status === "draft" ? publish : undefined}
 					saving={saving}
 					errors={errors}
 					formError={formError}
-					submitLabel="Update"
+					submitLabel="Save"
 					cancelTo={`/events/${eventId}`}
 				/>
 			)}

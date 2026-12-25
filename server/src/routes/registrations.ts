@@ -46,7 +46,23 @@ async function findForCheckIn(c: Context<OrganizerEnv>) {
 	if (data.events?.status === "completed") {
 		return apiError(c, 409, "conflict", "The event is completed");
 	}
+	if (data.events?.status !== "upcoming") {
+		return apiError(
+			c,
+			409,
+			"conflict",
+			"Publish the event before changing attendees",
+		);
+	}
 	return data;
+}
+
+function attendeesLocked(status: string | undefined) {
+	if (status === "completed") return "The event is completed";
+	if (status !== "upcoming") {
+		return "Publish the event before changing attendees";
+	}
+	return null;
 }
 
 // Mounted under /api/events/:eventId/registrations in app.ts.
@@ -102,9 +118,8 @@ export const registrationsRoute = new Hono()
 				.maybeSingle();
 			if (event.error) throw new Error(`Reading event: ${event.error.message}`);
 			if (!event.data) return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
-			if (event.data.status === "completed") {
-				return apiError(c, 409, "conflict", "The event is completed");
-			}
+			const locked = attendeesLocked(event.data.status);
+			if (locked) return apiError(c, 409, "conflict", locked);
 
 			const body = c.req.valid("json");
 			// A code that is already taken in this event is retried with a new one.
@@ -165,9 +180,8 @@ export const registrationsRoute = new Hono()
 			if (!current.data) {
 				return apiError(c, 404, "not_found", REGISTRATION_NOT_FOUND);
 			}
-			if (current.data.events?.status === "completed") {
-				return apiError(c, 409, "conflict", "The event is completed");
-			}
+			const locked = attendeesLocked(current.data.events?.status);
+			if (locked) return apiError(c, 409, "conflict", locked);
 
 			const { data, error } = await c.var.db
 				.from("registrations")

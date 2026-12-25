@@ -3,7 +3,7 @@ import type {
 	TablesInsert,
 	TablesUpdate,
 } from "@event-planner/db-types";
-import type { CreateEvent, UpdateEvent } from "./schemas.js";
+import type { CreateEvent, PublishEvent, UpdateEvent } from "./schemas.js";
 
 export function toRow(
 	event: CreateEvent,
@@ -25,22 +25,42 @@ export function toRow(
 	};
 }
 
-// Fields that were not sent stay undefined, which leaves their columns alone.
-export function toChanges(changes: UpdateEvent): TablesUpdate<"events"> {
+// Fields that do not have to be updated get a value 'undefined' which supabase assumes as value that can be left out of the update operation. thus remain the same.
+export function toUpdateEvent(
+	updatedDetails: UpdateEvent,
+): TablesUpdate<"events"> {
 	return {
-		name: changes.name,
-		starts_at: changes.startsAt,
-		ends_at: changes.endsAt,
-		timezone: changes.timezone,
-		location: changes.location,
-		description: changes.description,
-		category: changes.category,
-		format: changes.format,
-		target_attendance: changes.targetAttendance,
-		ticket_price: changes.ticketPrice,
-		registration_link: changes.registrationLink,
-		status: changes.status,
-		revenue: changes.revenue,
+		name: updatedDetails.name,
+		starts_at: updatedDetails.startsAt,
+		ends_at: updatedDetails.endsAt,
+		timezone: updatedDetails.timezone,
+		location: updatedDetails.location,
+		description: updatedDetails.description,
+		category: updatedDetails.category,
+		format: updatedDetails.format,
+		target_attendance: updatedDetails.targetAttendance,
+		ticket_price: updatedDetails.ticketPrice,
+		registration_link: updatedDetails.registrationLink,
+		revenue: updatedDetails.revenue,
+	};
+}
+
+export function toPublishEvent(
+	eventDetails: PublishEvent,
+): TablesUpdate<"events"> {
+	return {
+		name: eventDetails.name,
+		starts_at: eventDetails.startsAt,
+		ends_at: eventDetails.endsAt,
+		timezone: eventDetails.timezone,
+		location: eventDetails.location,
+		description: eventDetails.description,
+		category: eventDetails.category,
+		format: eventDetails.format,
+		target_attendance: eventDetails.targetAttendance,
+		ticket_price: eventDetails.ticketPrice,
+		registration_link: eventDetails.registrationLink,
+		status: "upcoming",
 	};
 }
 

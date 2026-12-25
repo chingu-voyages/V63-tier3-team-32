@@ -13,6 +13,7 @@ vi.mock("../ai/client.js", () => ({
 
 import { getModelResponse as mockedGetModelResponse } from "../ai/client.js";
 import {
+	EventNotPublishedError,
 	generatePromoDraft,
 	generatePromoDraftForEvent,
 	PromoDetailsMissingError,
@@ -266,6 +267,18 @@ describe("generatePromoDraft", () => {
 });
 
 describe("generatePromoDraftForEvent", () => {
+	it("does not call the LLM for a draft", async () => {
+		const db = mockDb({
+			event: event({ status: "draft" }),
+			brief: brief(),
+		});
+
+		await expect(
+			generatePromoDraftForEvent(db, event().id),
+		).rejects.toBeInstanceOf(EventNotPublishedError);
+		expect(getModelResponse).not.toHaveBeenCalled();
+	});
+
 	it("does not call the LLM when startsAt, endsAt, or registrationLink is missing", async () => {
 		const db = mockDb({
 			event: event({

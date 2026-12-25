@@ -6,6 +6,7 @@ import { apiError } from "../lib/errors.js";
 import { validate } from "../lib/validate.js";
 import { requireOrganizer } from "../middleware/auth.js";
 import {
+	EventNotPublishedError,
 	generatePromoDraftForEvent,
 	PromoDetailsMissingError,
 	PromoEventNotFoundError,
@@ -54,6 +55,9 @@ export const promotionsRoute = new Hono()
 			} catch (error) {
 				if (error instanceof PromoEventNotFoundError) {
 					return apiError(c, 404, "not_found", "Event could not be found.");
+				}
+				if (error instanceof EventNotPublishedError) {
+					return apiError(c, 409, "conflict", error.message);
 				}
 				if (error instanceof PromoDetailsMissingError) {
 					const fields = Object.fromEntries(

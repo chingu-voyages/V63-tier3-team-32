@@ -9,7 +9,7 @@ import {
 	todayInTimeZone,
 	venueError,
 } from "@event-planner/event-rules";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { Link } from "react-router";
 import { isoToZonedParts, zonedToIso } from "../lib/zonedTime";
 
@@ -33,11 +33,11 @@ export type EventFormValues = {
 	startsAt: string | null;
 	endsAt: string | null;
 	timezone: string;
-	location: string;
+	location: string | null;
 	description: string | null;
 	category: (typeof event_category)[number];
 	format: (typeof event_format)[number];
-	targetAttendance: number;
+	targetAttendance: number | null;
 	ticketPrice: number | null;
 	registrationLink: string | null;
 	status: "draft" | "upcoming" | "completed";
@@ -45,16 +45,16 @@ export type EventFormValues = {
 
 export type EventFormPayload = {
 	name: string;
-	startsAt?: string;
+	startsAt?: string | null;
 	endsAt?: string | null;
 	timezone: string;
-	location: string;
+	location?: string | null;
 	description?: string | null;
 	category: (typeof event_category)[number];
 	format: (typeof event_format)[number];
-	targetAttendance: number;
+	targetAttendance?: number | null;
 	ticketPrice?: number;
-	registrationLink: string;
+	registrationLink?: string | null;
 };
 
 function Field({
@@ -84,6 +84,7 @@ function Field({
 type Props = {
 	initialValues?: EventFormValues;
 	onSubmit: (data: EventFormPayload) => void | Promise<void>;
+	onPublish?: (data: EventFormPayload) => void | Promise<void>;
 	saving: boolean;
 	errors: Record<string, string>;
 	formError?: string;
@@ -94,6 +95,7 @@ type Props = {
 export function EventForm({
 	initialValues,
 	onSubmit,
+	onPublish,
 	saving,
 	errors: serverErrors,
 	formError,
@@ -101,7 +103,8 @@ export function EventForm({
 	cancelTo,
 }: Props) {
 	const editing = initialValues !== undefined;
-	const requireTimes = !editing || initialValues.status !== "draft";
+	const listed = editing && initialValues.status !== "draft";
+	const formRef = useRef<HTMLFormElement>(null);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [timezone, setTimezone] = useState(
 		initialValues?.timezone ?? browserZone,
@@ -116,10 +119,9 @@ export function EventForm({
 		? isoToZonedParts(initialValues.endsAt, initialValues.timezone)
 		: undefined;
 
-	async function submit(e: FormEvent<HTMLFormElement>) {
-		e.preventDefault();
-		const form = new FormData(e.currentTarget);
-		const text = (key: string) => String(form.get(key) ?? "").trim();
+	async function save(form: HTMLFormElement, publishing: boolean) {
+		const data = new FormData(form);
+		const text = (key: string) => String(data.get(key) ?? "").trim();
 		const instant = (key: string) =>
 			text(`${key}Date`) && text(`${key}Time`)
 				? zonedToIso(text(`${key}Date`), text(`${key}Time`), timezone)
@@ -127,6 +129,7 @@ export function EventForm({
 		const partial = (key: string) =>
 			Boolean(text(`${key}Date`) || text(`${key}Time`)) &&
 			!(text(`${key}Date`) && text(`${key}Time`));
+		const requireListing = publishing || listed;
 
 		const next: Record<string, string> = {};
 		const name = text("name");
@@ -134,11 +137,11 @@ export function EventForm({
 		else if (!hasLetter(name)) next.name = NAME_NEEDS_LETTER;
 
 		const startsAt = instant("start");
-		if (!startsAt && (requireTimes || partial("start"))) {
+		if (!startsAt && (requireListing || partial("start"))) {
 			next.startsAt = "Enter a start date and time";
 		}
 		const endsAt = instant("end");
-		if (!endsAt && (requireTimes || partial("end"))) {
+		if (!endsAt && (requireListing || partial("end"))) {
 			next.endsAt = "Enter an end date and time";
 		}
 		if (startsAt || endsAt) {
@@ -146,21 +149,28 @@ export function EventForm({
 		}
 
 		const location = text("location");
-		const venue = venueError(text("format"), location);
-		if (!location) next.location = "Required";
-		else if (venue) next.location = venue;
+		if (!location && requireListing) next.location = "Required";
+		else if (location) {
+			const venue = venueError(text("format"), location);
+			if (venue) next.location = venue;
+		}
 
-		const targetAttendance = Number(text("targetAttendance"));
-		if (
-			!Number.isInteger(targetAttendance) ||
-			targetAttendance < MIN_ATTENDANCE
+		const attendanceText = text("targetAttendance");
+		const targetAttendance = attendanceText
+			? Number(attendanceText)
+			: undefined;
+		if (requireListing && targetAttendance === undefined) {
+			next.targetAttendance = "Required";
+		} else if (
+			targetAttendance !== undefined &&
+			(!Number.isInteger(targetAttendance) || targetAttendance < MIN_ATTENDANCE)
 		) {
 			next.targetAttendance = `Must be at least ${MIN_ATTENDANCE}`;
 		}
 
 		const registrationLink = text("registrationLink");
-		if (!registrationLink) next.registrationLink = "Required";
-		else if (!isRegistrationLink(registrationLink)) {
+		if (!registrationLink && requireListing) next.registrationLink = "Required";
+		else if (registrationLink && !isRegistrationLink(registrationLink)) {
 			next.registrationLink = INVALID_REGISTRATION_LINK;
 		}
 
@@ -171,25 +181,33 @@ export function EventForm({
 
 		const ticketPrice = text("ticketPrice");
 		const description = text("description");
-
-		setErrors({});
-		await onSubmit({
+		const payload: EventFormPayload = {
 			name,
-			...(startsAt ? { startsAt } : {}),
+			...(startsAt ? { startsAt } : editing ? { startsAt: null } : {}),
 			endsAt: endsAt ?? (editing ? null : undefined),
 			timezone,
-			location,
+			location: location || (editing ? null : undefined),
 			description: description || (editing ? null : undefined),
 			category: text("category") as (typeof event_category)[number],
 			format: text("format") as (typeof event_format)[number],
-			targetAttendance,
+			targetAttendance: targetAttendance ?? (editing ? null : undefined),
 			ticketPrice: ticketPrice ? Number(ticketPrice) : editing ? 0 : undefined,
-			registrationLink,
-		});
+			registrationLink: registrationLink || (editing ? null : undefined),
+		};
+
+		setErrors({});
+		if (publishing && onPublish) await onPublish(payload);
+		else await onSubmit(payload);
+	}
+
+	async function submit(e: FormEvent<HTMLFormElement>) {
+		e.preventDefault();
+		await save(e.currentTarget, false);
 	}
 
 	return (
 		<form
+			ref={formRef}
 			onSubmit={submit}
 			className="grid max-w-3xl gap-4 rounded border border-line bg-surface p-4 sm:grid-cols-2"
 			noValidate
@@ -210,53 +228,50 @@ export function EventForm({
 
 			<Field
 				name="startDate"
-				text={requireTimes ? "Start date *" : "Start date"}
+				text={listed ? "Start date *" : "Start date"}
 				error={shown.startsAt}
 			>
 				<input
 					id="startDate"
 					name="startDate"
 					type="date"
-					required={requireTimes}
+					required={listed}
 					min={today}
 					defaultValue={start?.date}
 					className={inputClass}
 				/>
 			</Field>
-			<Field
-				name="startTime"
-				text={requireTimes ? "Start time *" : "Start time"}
-			>
+			<Field name="startTime" text={listed ? "Start time *" : "Start time"}>
 				<input
 					id="startTime"
 					name="startTime"
 					type="time"
-					required={requireTimes}
+					required={listed}
 					defaultValue={start?.time}
 					className={inputClass}
 				/>
 			</Field>
 			<Field
 				name="endDate"
-				text={requireTimes ? "End date *" : "End date"}
+				text={listed ? "End date *" : "End date"}
 				error={shown.endsAt}
 			>
 				<input
 					id="endDate"
 					name="endDate"
 					type="date"
-					required={requireTimes}
+					required={listed}
 					min={today}
 					defaultValue={end?.date}
 					className={inputClass}
 				/>
 			</Field>
-			<Field name="endTime" text={requireTimes ? "End time *" : "End time"}>
+			<Field name="endTime" text={listed ? "End time *" : "End time"}>
 				<input
 					id="endTime"
 					name="endTime"
 					type="time"
-					required={requireTimes}
+					required={listed}
 					defaultValue={end?.time}
 					className={inputClass}
 				/>
@@ -275,14 +290,18 @@ export function EventForm({
 					))}
 				</select>
 			</Field>
-			<Field name="location" text="Location *" error={shown.location}>
+			<Field
+				name="location"
+				text={listed ? "Location *" : "Location"}
+				error={shown.location}
+			>
 				<input
 					id="location"
 					name="location"
-					required
+					required={listed}
 					maxLength={200}
 					placeholder="Address or meeting link"
-					defaultValue={initialValues?.location}
+					defaultValue={initialValues?.location ?? ""}
 					className={inputClass}
 				/>
 			</Field>
@@ -317,7 +336,7 @@ export function EventForm({
 			</Field>
 			<Field
 				name="targetAttendance"
-				text="Expected attendance *"
+				text={listed ? "Expected attendance *" : "Expected attendance"}
 				error={shown.targetAttendance}
 			>
 				<input
@@ -326,9 +345,9 @@ export function EventForm({
 					type="number"
 					min={MIN_ATTENDANCE}
 					step="1"
-					required
+					required={listed}
 					placeholder="60"
-					defaultValue={initialValues?.targetAttendance}
+					defaultValue={initialValues?.targetAttendance ?? undefined}
 					className={inputClass}
 				/>
 			</Field>
@@ -347,14 +366,14 @@ export function EventForm({
 			<div className="sm:col-span-2">
 				<Field
 					name="registrationLink"
-					text="Registration link *"
+					text={listed ? "Registration link *" : "Registration link"}
 					error={shown.registrationLink}
 				>
 					<input
 						id="registrationLink"
 						name="registrationLink"
 						type="url"
-						required
+						required={listed}
 						placeholder="https://example.com/register"
 						defaultValue={initialValues?.registrationLink ?? undefined}
 						className={inputClass}
@@ -388,6 +407,18 @@ export function EventForm({
 				>
 					{submitLabel}
 				</button>
+				{onPublish && (
+					<button
+						type="button"
+						disabled={saving}
+						onClick={() => {
+							if (formRef.current) void save(formRef.current, true);
+						}}
+						className="rounded border border-line px-4 py-1.5 font-semibold text-fg hover:opacity-90 disabled:opacity-50"
+					>
+						Save and publish
+					</button>
+				)}
 				<Link
 					to={cancelTo}
 					className="rounded border border-line px-4 py-1.5 text-fg no-underline"

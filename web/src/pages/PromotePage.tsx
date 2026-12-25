@@ -1,6 +1,7 @@
 import { hasStarted } from "@event-planner/event-rules";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
+import { SignInPrompt } from "../components/SignInPrompt";
 import {
 	fetchEventInformation,
 	fetchPreferences,
@@ -24,7 +25,7 @@ import {
 	type RevisionsRemaining,
 } from "../promo/types";
 
-type LoadStatus = "loading" | "ready" | "error";
+type LoadStatus = "loading" | "ready" | "error" | "unauthorized";
 
 const REQUIRED_EVENT_DETAIL_LABELS = {
 	startsAt: "start time",
@@ -89,8 +90,7 @@ function usePromoBrief(eventId: string) {
 				if (ignoreStaleLoad) return;
 
 				if (preferenceResult.status === "unauthorized") {
-					setLoadStatus("error");
-					setLoadMessage("Sign in required to load or save a promo brief.");
+					setLoadStatus("unauthorized");
 					return;
 				}
 
@@ -157,6 +157,7 @@ export function PromotePage() {
 		"idle",
 	);
 	const [reviseMessage, setReviseMessage] = useState<string | null>(null);
+	const [needsAuth, setNeedsAuth] = useState(loadStatus === "unauthorized");
 
 	function applyEventPromotionPreferencesToForm(
 		preferences: EventPromotionPreferenceForm,
@@ -170,6 +171,7 @@ export function PromotePage() {
 			setForm(defaultForm());
 			setFormRevision((revision) => revision + 1);
 		}
+		if (loadStatus === "unauthorized") setNeedsAuth(true);
 	}, [loadStatus]);
 
 	useEffect(() => {
@@ -210,8 +212,7 @@ export function PromotePage() {
 			const saveResult = await savePreferences(eventId, body);
 
 			if (saveResult.status === "unauthorized") {
-				setSaveState("error");
-				setSaveMessage("Sign in required to save a promo brief.");
+				setNeedsAuth(true);
 				return false;
 			}
 
@@ -286,8 +287,7 @@ export function PromotePage() {
 			const result = await generatePromotion(eventId);
 
 			if (result.status === "unauthorized") {
-				setGenerateState("error");
-				setGenerateMessage("Sign in required to generate a promotion draft.");
+				setNeedsAuth(true);
 				return;
 			}
 
@@ -337,8 +337,7 @@ export function PromotePage() {
 			});
 
 			if (result.status === "unauthorized") {
-				setReviseState("error");
-				setReviseMessage("Sign in required to revise a promotion draft.");
+				setNeedsAuth(true);
 				return;
 			}
 
@@ -362,6 +361,15 @@ export function PromotePage() {
 			setReviseState("error");
 			setReviseMessage("Could not revise the promotion draft. Retry.");
 		}
+	}
+
+	if (needsAuth || loadStatus === "unauthorized") {
+		return (
+			<section>
+				<h1>Promote</h1>
+				<SignInPrompt />
+			</section>
+		);
 	}
 
 	return (

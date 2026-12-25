@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { client } from "../api";
-import { getOrganizerAuthHeaders } from "../auth";
+import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
+import { SignInPrompt } from "../components/SignInPrompt";
 
 type Status = "draft" | "upcoming" | "completed";
 
@@ -10,8 +11,8 @@ type EventSummary = {
 	name: string;
 	startsAt: string | null;
 	timezone: string;
-	location: string;
-	targetAttendance: number;
+	location: string | null;
+	targetAttendance: number | null;
 	status: Status;
 };
 
@@ -23,6 +24,13 @@ const FILTERS: [Filter, string][] = [
 	["draft", "Drafts"],
 	["completed", "Completed"],
 ];
+
+const EMPTY_MESSAGES: Record<Filter, string> = {
+	all: "No events yet. Use New event to create one.",
+	upcoming: "No Upcoming Events",
+	draft: "No Draft Events",
+	completed: "No Completed Events",
+};
 
 function formatStart(event: EventSummary) {
 	if (!event.startsAt) return "No date yet";
@@ -37,16 +45,22 @@ export function EventsPage() {
 	const [filter, setFilter] = useState<Filter>("all");
 	const [events, setEvents] = useState<EventSummary[] | null>(null);
 	const [error, setError] = useState<string>();
+	const [needsAuth, setNeedsAuth] = useState(false);
 
 	useEffect(() => {
 		let current = true;
 		setEvents(null);
 		setError(undefined);
+		setNeedsAuth(false);
 		(async () => {
 			const res = await client.api.events.$get(
 				{ query: filter === "all" ? {} : { status: filter } },
 				{ headers: await getOrganizerAuthHeaders() },
 			);
+			if (isUnauthorized(res)) {
+				if (current) setNeedsAuth(true);
+				return;
+			}
 			if (!res.ok) {
 				const body = (await res.json().catch(() => ({}))) as {
 					error?: { message?: string };
@@ -60,6 +74,15 @@ export function EventsPage() {
 		};
 	}, [filter]);
 
+	if (needsAuth) {
+		return (
+			<section>
+				<h1>My events</h1>
+				<SignInPrompt />
+			</section>
+		);
+	}
+
 	return (
 		<section>
 			<div className="flex items-center justify-between gap-4">
@@ -68,7 +91,7 @@ export function EventsPage() {
 					to="/events/new"
 					className="rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg no-underline hover:opacity-90"
 				>
-					+ New event
+					Add New Event
 				</Link>
 			</div>
 			<div className="mb-4 flex flex-wrap gap-2">
@@ -87,11 +110,7 @@ export function EventsPage() {
 
 			{error && <p role="alert">{error}</p>}
 			{events?.length === 0 && (
-				<p className="text-muted">
-					{filter === "all"
-						? "No events yet. Use New event to create one."
-						: "No events match this filter."}
-				</p>
+				<p className="text-muted">{EMPTY_MESSAGES[filter]}</p>
 			)}
 			{events && events.length > 0 && (
 				<ul className="m-0 list-none divide-y divide-line rounded border border-line bg-surface p-0">
@@ -105,11 +124,13 @@ export function EventsPage() {
 									{event.name}
 								</Link>
 								<div className="text-muted">
-									{formatStart(event)} · {event.location}
+									{formatStart(event)} · {event.location || "No location yet"}
 								</div>
 							</div>
 							<span className="text-muted">
-								Target {event.targetAttendance}
+								{event.targetAttendance == null
+									? "No target yet"
+									: `Target ${event.targetAttendance}`}
 							</span>
 							<span className="w-24 rounded-full border border-line px-3 py-0.5 text-center">
 								{event.status}

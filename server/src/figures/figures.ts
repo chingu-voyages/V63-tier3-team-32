@@ -88,7 +88,9 @@ export function computeEventFigures(input: FiguresInput): EventFigures {
 	const attendanceRate =
 		registrationsCount === 0 ? null : attendees / registrationsCount;
 	const performanceVsTarget =
-		event.target_attendance === 0 ? null : attendees / event.target_attendance;
+		event.target_attendance == null || event.target_attendance === 0
+			? null
+			: attendees / event.target_attendance;
 	const totalRevenue = event.revenue;
 	return {
 		registrations: registrationsCount,
