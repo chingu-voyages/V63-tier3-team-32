@@ -343,6 +343,7 @@ describe("PATCH /api/events/:id", () => {
 		const id = await createId(organizer, full);
 		const cleared = {
 			description: null,
+			startsAt: null,
 			endsAt: null,
 			registrationLink: null,
 		};
@@ -355,7 +356,6 @@ describe("PATCH /api/events/:id", () => {
 		["name", null],
 		["name", " "],
 		["name", "12345"],
-		["startsAt", null],
 		["targetAttendance", -1],
 		["targetAttendance", 0],
 		["registrationLink", "https://g.."],
@@ -399,12 +399,18 @@ describe("PATCH /api/events/:id", () => {
 		expect(await read.json()).toMatchObject({ status: "draft" });
 	});
 
-	it("will not clear the end of a published event", async () => {
+	it.each([
+		"startsAt",
+		"endsAt",
+		"location",
+		"targetAttendance",
+		"registrationLink",
+	])("will not clear %s on a published event", async (field) => {
 		const id = await createId(organizer, full);
 		expect((await publish(organizer, id)).status).toBe(200);
 		await expectFieldError(
-			await patch(organizer, id, { endsAt: null }),
-			"endsAt",
+			await patch(organizer, id, { [field]: null }),
+			field,
 		);
 	});
 

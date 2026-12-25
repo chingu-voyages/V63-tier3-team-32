@@ -25,37 +25,41 @@ export function toRow(
 	};
 }
 
-// Fields that were not sent stay undefined, which leaves their columns alone.
-export function toUpdateEvent(update: UpdateEvent): TablesUpdate<"events"> {
+// Fields that do not have to be updated get a value 'undefined' which supabase assumes as value that can be left out of the update operation. thus remain the same.
+export function toUpdateEvent(
+	updatedDetails: UpdateEvent,
+): TablesUpdate<"events"> {
 	return {
-		name: update.name,
-		starts_at: update.startsAt,
-		ends_at: update.endsAt,
-		timezone: update.timezone,
-		location: update.location,
-		description: update.description,
-		category: update.category,
-		format: update.format,
-		target_attendance: update.targetAttendance,
-		ticket_price: update.ticketPrice,
-		registration_link: update.registrationLink,
-		revenue: update.revenue,
+		name: updatedDetails.name,
+		starts_at: updatedDetails.startsAt,
+		ends_at: updatedDetails.endsAt,
+		timezone: updatedDetails.timezone,
+		location: updatedDetails.location,
+		description: updatedDetails.description,
+		category: updatedDetails.category,
+		format: updatedDetails.format,
+		target_attendance: updatedDetails.targetAttendance,
+		ticket_price: updatedDetails.ticketPrice,
+		registration_link: updatedDetails.registrationLink,
+		revenue: updatedDetails.revenue,
 	};
 }
 
-export function toPublishEvent(publish: PublishEvent): TablesUpdate<"events"> {
+export function toPublishEvent(
+	eventDetails: PublishEvent,
+): TablesUpdate<"events"> {
 	return {
-		name: publish.name,
-		starts_at: publish.startsAt,
-		ends_at: publish.endsAt,
-		timezone: publish.timezone,
-		location: publish.location,
-		description: publish.description,
-		category: publish.category,
-		format: publish.format,
-		target_attendance: publish.targetAttendance,
-		ticket_price: publish.ticketPrice,
-		registration_link: publish.registrationLink,
+		name: eventDetails.name,
+		starts_at: eventDetails.startsAt,
+		ends_at: eventDetails.endsAt,
+		timezone: eventDetails.timezone,
+		location: eventDetails.location,
+		description: eventDetails.description,
+		category: eventDetails.category,
+		format: eventDetails.format,
+		target_attendance: eventDetails.targetAttendance,
+		ticket_price: eventDetails.ticketPrice,
+		registration_link: eventDetails.registrationLink,
 		status: "upcoming",
 	};
 }

@@ -16,7 +16,7 @@ const DETAIL_FIELDS = [
 	"registrationLink",
 ] as const;
 
-const PUBLISH_REQUIRED = "Required to publish";
+const PUBLISH_REQUIRED = "Cannot be left blank. Required to list the event";
 
 export function eventLocked(
 	current: Tables<"events">,
@@ -61,13 +61,13 @@ export function checkUpdate(
 	const timezone = update.timezone ?? current.timezone;
 	const location =
 		update.location === undefined ? current.location : update.location;
-	const listed = current.status !== "draft";
+	const isEventListed = current.status !== "draft";
 
 	if (update.revenue !== undefined && current.status !== "completed") {
 		errors.revenue = "Only a completed event has revenue";
 	}
 
-	if (listed) {
+	if (isEventListed) {
 		requireFields(errors, [
 			["startsAt", update.startsAt === null, "A published event needs a start"],
 			["endsAt", update.endsAt === null, "A published event needs an end"],

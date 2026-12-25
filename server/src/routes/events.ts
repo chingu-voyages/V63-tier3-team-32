@@ -174,31 +174,31 @@ export const eventsRoute = new Hono()
 			const id = z.uuid().safeParse(c.req.param("id"));
 			if (!id.success) return apiError(c, 404, "not_found", "Event not found");
 
-			const current = await c.var.db
+			const originalEventDetails = await c.var.db
 				.from("events")
 				.select("*")
 				.eq("id", id.data)
 				.maybeSingle();
-			if (current.error) {
-				throw new Error(`Reading event: ${current.error.message}`);
+			if (originalEventDetails.error) {
+				throw new Error(`Reading event: ${originalEventDetails.error.message}`);
 			}
-			if (!current.data) {
+			if (!originalEventDetails.data) {
 				return apiError(c, 404, "not_found", "Event not found");
 			}
 
-			const update = c.req.valid("json");
-			const locked = eventLocked(current.data);
-			if (locked && updateTouchesDetails(update)) {
+			const updateInformation = c.req.valid("json");
+			const locked = eventLocked(originalEventDetails.data);
+			if (locked && updateTouchesDetails(updateInformation)) {
 				return apiError(c, 409, "conflict", locked);
 			}
-			const errors = checkUpdate(current.data, update);
+			const errors = checkUpdate(originalEventDetails.data, updateInformation);
 			if (errors) {
 				return apiError(c, 400, "validation_error", "Invalid request", errors);
 			}
 
 			const { data, error } = await c.var.db
 				.from("events")
-				.update(toUpdateEvent(update))
+				.update(toUpdateEvent(updateInformation))
 				.eq("id", id.data)
 				.select()
 				.single();
