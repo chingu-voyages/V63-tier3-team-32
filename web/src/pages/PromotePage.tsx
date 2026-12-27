@@ -2,6 +2,7 @@ import { hasStarted } from "@event-planner/event-rules";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { SignInPrompt } from "../components/SignInPrompt";
+import { isUuid } from "../lib/eventId";
 import {
 	fetchEventInformation,
 	fetchPreferences,
@@ -10,6 +11,7 @@ import {
 	savePreferences,
 } from "../promo/api";
 import { Dropdown } from "../promo/Dropdown";
+import { PromoMarkdown } from "../promo/PromoMarkdown";
 import {
 	DEFAULT_AUDIENCE,
 	DEFAULT_PURPOSE,
@@ -78,12 +80,33 @@ function usePromoBrief(eventId: string) {
 			// dropdowns). Defaults already live in the form state.
 			setLoadedPreferences(null);
 
+			if (!isUuid(eventId)) {
+				setLoadStatus("error");
+				setLoadMessage("Event not found");
+				return;
+			}
+
 			try {
 				const eventInformationResult = await fetchEventInformation(eventId);
 
 				if (ignoreStaleLoad) return;
 
-				setEventInformation(eventInformationResult);
+				if (eventInformationResult.status === "unauthorized") {
+					setLoadStatus("unauthorized");
+					return;
+				}
+				if (eventInformationResult.status === "not_found") {
+					setLoadStatus("error");
+					setLoadMessage("Event not found");
+					return;
+				}
+				if (eventInformationResult.status === "error") {
+					setLoadStatus("error");
+					setLoadMessage(eventInformationResult.message);
+					return;
+				}
+
+				setEventInformation(eventInformationResult.eventInformation);
 
 				const preferenceResult = await fetchPreferences(eventId);
 
@@ -372,6 +395,15 @@ export function PromotePage() {
 		);
 	}
 
+	if (loadStatus === "error" && loadMessage === "Event not found") {
+		return (
+			<section>
+				<h1>Promote</h1>
+				<p role="alert">Event not found</p>
+			</section>
+		);
+	}
+
 	return (
 		<section>
 			<div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -607,12 +639,14 @@ export function PromotePage() {
 								</div>
 								<div>
 									<dt className="text-sm text-muted">Email body</dt>
-									<dd className="m-0 whitespace-pre-wrap">{draft.emailBody}</dd>
+									<dd className="m-0">
+										<PromoMarkdown>{draft.emailBody}</PromoMarkdown>
+									</dd>
 								</div>
 								<div>
 									<dt className="text-sm text-muted">Social caption</dt>
-									<dd className="m-0 whitespace-pre-wrap">
-										{draft.socialCaption}
+									<dd className="m-0">
+										<PromoMarkdown>{draft.socialCaption}</PromoMarkdown>
 									</dd>
 								</div>
 							</dl>
@@ -621,20 +655,34 @@ export function PromotePage() {
 								<p className="mb-0 text-sm text-muted" role="status">
 									{revisionsLeftLabel(revisionsRemaining)}
 								</p>
-								<label className="block">
-									<span className="mb-1 block font-medium">
+								<div>
+									<label
+										htmlFor="revision-instructions"
+										className="mb-1 block font-medium"
+									>
 										Revision instructions
-									</span>
-									<textarea
-										className="w-full rounded border border-line bg-bg px-3 py-2"
-										rows={3}
-										maxLength={500}
-										placeholder="Make it shorter and friendlier"
-										value={revisionInstruction}
-										onChange={(e) => setRevisionInstruction(e.target.value)}
-										disabled={draftBusy || revisionsRemaining <= 0}
-									/>
-								</label>
+									</label>
+									<div className="flex items-end gap-3">
+										<textarea
+											id="revision-instructions"
+											className="w-full rounded border border-line bg-bg px-3 py-2"
+											rows={3}
+											maxLength={500}
+											placeholder="Make it shorter and friendlier"
+											value={revisionInstruction}
+											onChange={(e) => setRevisionInstruction(e.target.value)}
+											disabled={draftBusy || revisionsRemaining <= 0}
+										/>
+										<button
+											type="button"
+											disabled={revisionBlocked}
+											onClick={() => void onRevise()}
+											className="shrink-0 rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
+										>
+											{reviseState === "revising" ? "Improving…" : "Improve"}
+										</button>
+									</div>
+								</div>
 								<div className="flex flex-wrap gap-2">
 									<button
 										type="button"
@@ -653,17 +701,9 @@ export function PromotePage() {
 										Friendlier
 									</button>
 								</div>
-								<button
-									type="button"
-									disabled={revisionBlocked}
-									onClick={() => void onRevise()}
-									className="w-fit rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
-								>
-									{reviseState === "revising" ? "Revising…" : "Revise"}
-								</button>
 								{reviseState === "revising" && (
 									<p className="mb-0 text-muted" role="status">
-										Revising promotion draft…
+										Improving promotion draft…
 									</p>
 								)}
 								{reviseMessage && reviseState === "error" && (

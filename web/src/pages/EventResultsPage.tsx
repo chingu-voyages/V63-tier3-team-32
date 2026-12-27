@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import { SignInPrompt } from "../components/SignInPrompt";
+import { isUuid } from "../lib/eventId";
 
 type Event = { name: string; status: "draft" | "upcoming" | "completed" };
 
@@ -26,6 +27,7 @@ const percent = (value: number | null) =>
 
 async function failure(res: Response) {
 	const body = (await res.json().catch(() => ({}))) as ApiFailure;
+	if (res.status === 404) return "Event not found";
 	return body.error?.message ?? "Something went wrong";
 }
 
@@ -39,6 +41,10 @@ export function EventResultsPage() {
 	useEffect(() => {
 		let current = true;
 		async function load() {
+			if (!isUuid(eventId)) {
+				if (current) setError("Event not found");
+				return;
+			}
 			const headers = await getOrganizerAuthHeaders();
 			const [eventRes, figuresRes] = await Promise.all([
 				client.api.events[":id"].$get({ param: { id: eventId } }, { headers }),

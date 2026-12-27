@@ -224,6 +224,24 @@ describe("POST /api/events", () => {
 		});
 	});
 
+	it.each(["name", "location", "description", "registrationLink"])(
+		"rejects a null character in %s",
+		async (field) => {
+			const value =
+				field === "registrationLink"
+					? "https://example.com/\0register"
+					: `Spring\0${field}`;
+			const res = await create(organizer, { ...minimal, [field]: value });
+			expect(res.status).toBe(400);
+			expect(await res.json()).toMatchObject({
+				error: {
+					code: "validation_error",
+					fields: { [field]: "Contains an invalid character" },
+				},
+			});
+		},
+	);
+
 	it("rejects malformed JSON", async () => {
 		const res = await create(organizer, "{");
 		expect(res.status).toBe(400);
@@ -414,8 +432,9 @@ describe("PATCH /api/events/:id", () => {
 		);
 	});
 
-	it("locks details once the event has started", async () => {
+	it("locks details once a published event has started", async () => {
 		const id = await createId(organizer, full);
+		expect((await publish(organizer, id)).status).toBe(200);
 		const moved = await admin()
 			.from("events")
 			.update({
@@ -434,6 +453,24 @@ describe("PATCH /api/events/:id", () => {
 		});
 		const read = await get(organizer, `/${id}`);
 		expect(await read.json()).toMatchObject({ name: full.name });
+	});
+
+	it("lets a draft be patched after its stored start has passed", async () => {
+		const id = await createId(organizer, full);
+		const moved = await admin()
+			.from("events")
+			.update({
+				starts_at: "2026-01-10T18:00:00+00:00",
+				ends_at: "2026-01-10T20:00:00+00:00",
+			})
+			.eq("id", id);
+		expect(moved.error).toBeNull();
+		const res = await patch(organizer, id, { name: "Renamed draft" });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toMatchObject({
+			name: "Renamed draft",
+			status: "draft",
+		});
 	});
 
 	it("rejects moving a start into the past", async () => {

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import { SignInPrompt } from "../components/SignInPrompt";
+import { isUuid } from "../lib/eventId";
 import {
 	EventForm,
 	type EventFormPayload,
@@ -19,7 +20,10 @@ type ApiFailure = {
 async function failure(res: Response) {
 	const body = (await res.json().catch(() => ({}))) as ApiFailure;
 	return {
-		message: body.error?.message ?? "Something went wrong",
+		message:
+			res.status === 404
+				? "Event not found"
+				: (body.error?.message ?? "Something went wrong"),
 		fields: body.error?.fields ?? {},
 	};
 }
@@ -60,6 +64,10 @@ export function EditEventPage() {
 
 	useEffect(() => {
 		let current = true;
+		if (!isUuid(eventId)) {
+			setLoadError("Event not found");
+			return;
+		}
 		(async () => {
 			const res = await client.api.events[":id"].$get(
 				{ param: { id: eventId } },
@@ -145,7 +153,10 @@ export function EditEventPage() {
 		);
 	}
 
-	if (event?.status === "completed" || hasStarted(event?.startsAt)) {
+	if (
+		event?.status === "completed" ||
+		(event?.status === "upcoming" && hasStarted(event?.startsAt))
+	) {
 		return (
 			<section>
 				<h1>Edit event</h1>

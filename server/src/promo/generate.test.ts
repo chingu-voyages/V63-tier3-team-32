@@ -145,6 +145,20 @@ describe("generatePromoDraft", () => {
 		);
 	});
 
+	it("turns escaped newline sequences in draft fields into line breaks", async () => {
+		getModelResponse.mockResolvedValueOnce({
+			modelOutput: JSON.stringify({
+				...VALID_DRAFT,
+				emailBody: `${VALID_DRAFT.emailBody}\\n\\nSee you there.`,
+			}),
+			incompleteDetails: null,
+		});
+
+		await expect(generatePromoDraft(generationInput())).resolves.toMatchObject({
+			emailBody: `${VALID_DRAFT.emailBody}\n\nSee you there.`,
+		});
+	});
+
 	it("parses fenced JSON", async () => {
 		getModelResponse.mockResolvedValueOnce({
 			modelOutput: `\`\`\`json\n${VALID_JSON}\n\`\`\``,

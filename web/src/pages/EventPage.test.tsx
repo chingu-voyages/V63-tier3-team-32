@@ -26,6 +26,7 @@ vi.mock("../supabase", () => ({
 			getSession: async () => ({
 				data: { session: { access_token: "test-token" } },
 			}),
+			getUser: async () => ({ data: { user: null } }),
 		},
 	}),
 }));
@@ -202,10 +203,13 @@ describe("event page attendees", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Add attendee" }));
 
 		expect(await screen.findByText("Lee Chen")).toBeTruthy();
-		expect(api.create).toHaveBeenCalledWith({
-			param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-			json: { name: "Lee Chen", email: undefined, source: "social" },
-		});
+		expect(api.create).toHaveBeenCalledWith(
+			{
+				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				json: { name: "Lee Chen", email: undefined, source: "social" },
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 		expect(screen.queryByRole("button", { name: "Add attendee" })).toBeNull();
 	});
 
@@ -247,13 +251,34 @@ describe("event page attendees", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
 		expect(await screen.findByText("Ada King")).toBeTruthy();
-		expect(api.update).toHaveBeenCalledWith({
-			param: {
-				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
-				registrationId: "K7Q2MX",
+		expect(api.update).toHaveBeenCalledWith(
+			{
+				param: {
+					eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+					registrationId: "K7Q2MX",
+				},
+				json: { name: "Ada King", email: null, source: null },
 			},
-			json: { name: "Ada King", email: null, source: null },
-		});
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
+	});
+
+	it("still offers Edit for a draft whose start has passed", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				status: "draft",
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
+		renderPage();
+		expect(
+			await screen.findByRole("heading", { name: "Spring Meetup" }),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "Edit event" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/edit");
 	});
 
 	it("hides Edit once the event has started", async () => {
@@ -303,6 +328,18 @@ describe("event page attendees", () => {
 		}
 	});
 
+	it("shows Event not found for a non-UUID id", async () => {
+		const router = createMemoryRouter(routes, {
+			initialEntries: ["/events/not-a-uuid"],
+		});
+		render(<RouterProvider router={router} />);
+		expect(await screen.findByRole("alert")).toHaveProperty(
+			"textContent",
+			"Event not found",
+		);
+		expect(api.getEvent).not.toHaveBeenCalled();
+	});
+
 	it("shows an error when the event cannot be loaded", async () => {
 		api.getEvent.mockImplementation(() =>
 			reply({ error: { message: "Event not found" } }, false),
@@ -341,12 +378,15 @@ describe("event page attendees", () => {
 		);
 
 		expect(await screen.findByText("✓ 19:05")).toBeTruthy();
-		expect(api.checkIn).toHaveBeenCalledWith({
-			param: {
-				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
-				registrationId: "K7Q2MX",
+		expect(api.checkIn).toHaveBeenCalledWith(
+			{
+				param: {
+					eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+					registrationId: "K7Q2MX",
+				},
 			},
-		});
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 		expect(screen.getByRole("heading", { level: 2 }).textContent).toContain(
 			"2 checked in",
 		);
@@ -366,12 +406,15 @@ describe("event page attendees", () => {
 		expect(
 			await screen.findByRole("button", { name: "Check in Sam Okoro" }),
 		).toBeTruthy();
-		expect(api.undo).toHaveBeenCalledWith({
-			param: {
-				eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
-				registrationId: "P4W9TC",
+		expect(api.undo).toHaveBeenCalledWith(
+			{
+				param: {
+					eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
+					registrationId: "P4W9TC",
+				},
 			},
-		});
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("shows the server's message when a check-in is rejected", async () => {

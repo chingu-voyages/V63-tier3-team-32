@@ -21,17 +21,6 @@ async function readApiErrorResponse(
 	}
 }
 
-const missingEventInformation: EventInformation = {
-	name: "Event",
-	date: "—",
-	time: "—",
-	startsAt: null,
-	endsAt: null,
-	endTime: "—",
-	location: "—",
-	registrationLink: null,
-};
-
 type EventRecord = {
 	name?: string;
 	startsAt?: string | null;
@@ -83,16 +72,37 @@ export function toEventInformation(record: EventRecord): EventInformation {
 	};
 }
 
+export type FetchEventInformationResult =
+	| { status: "loaded"; eventInformation: EventInformation }
+	| { status: "not_found" }
+	| { status: "unauthorized" }
+	| { status: "error"; message: string };
+
 export async function fetchEventInformation(
 	eventId: string,
-): Promise<EventInformation> {
+): Promise<FetchEventInformationResult> {
 	const eventResponse = await client.api.events[":id"].$get(
 		{ param: { id: eventId } },
 		{ headers: await getOrganizerAuthHeaders() },
 	);
-	if (!eventResponse.ok) return missingEventInformation;
+	const statusCode = eventResponse.status as number;
 
-	return toEventInformation((await eventResponse.json()) as EventRecord);
+	if (statusCode === 401) return { status: "unauthorized" };
+	if (statusCode === 404) return { status: "not_found" };
+	if (!eventResponse.ok) {
+		const errorBody = await readApiErrorResponse(eventResponse);
+		return {
+			status: "error",
+			message: errorBody.error?.message ?? "Could not load the event.",
+		};
+	}
+
+	return {
+		status: "loaded",
+		eventInformation: toEventInformation(
+			(await eventResponse.json()) as EventRecord,
+		),
+	};
 }
 
 export type FetchPreferencesResult =

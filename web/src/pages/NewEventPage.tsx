@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
@@ -47,6 +47,16 @@ export function NewEventPage() {
 	const [formError, setFormError] = useState<string>();
 	const [saving, setSaving] = useState(false);
 	const [needsAuth, setNeedsAuth] = useState(false);
+
+	useEffect(() => {
+		let current = true;
+		getOrganizerAuthHeaders().then((headers) => {
+			if (current && !headers.Authorization) setNeedsAuth(true);
+		});
+		return () => {
+			current = false;
+		};
+	}, []);
 
 	async function create(data: EventFormPayload) {
 		const res = await client.api.events.$post(

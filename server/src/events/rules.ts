@@ -25,7 +25,7 @@ export function eventLocked(
 	if (current.status === "completed") {
 		return "This event is completed and cannot be edited";
 	}
-	if (hasStarted(current.starts_at, now)) {
+	if (current.status !== "draft" && hasStarted(current.starts_at, now)) {
 		return "This event has started and cannot be edited";
 	}
 	return null;

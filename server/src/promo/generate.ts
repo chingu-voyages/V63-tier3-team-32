@@ -94,7 +94,18 @@ export function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
 			{ cause: result.error },
 		);
 	}
-	return result.data;
+	return {
+		emailSubject: unescapeDraftText(result.data.emailSubject),
+		emailBody: unescapeDraftText(result.data.emailBody),
+		socialCaption: unescapeDraftText(result.data.socialCaption),
+	};
+}
+
+function unescapeDraftText(text: string) {
+	return text
+		.replace(/\\r\\n/g, "\n")
+		.replace(/\\n/g, "\n")
+		.replace(/\\r/g, "\n");
 }
 
 function requiredEventDetailStrings(input: EventPromotionDetails): string[] {

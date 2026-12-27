@@ -1,6 +1,8 @@
 import { Constants } from "@event-planner/db-types";
 import {
 	hasLetter,
+	hasNullChar,
+	INVALID_CHARACTER,
 	INVALID_REGISTRATION_LINK,
 	isRegistrationLink,
 	MIN_ATTENDANCE,
@@ -12,7 +14,13 @@ import { z } from "zod";
 
 const { event_category, event_format, event_status } = Constants.public.Enums;
 
-const requiredText = z.string().trim().min(1).max(200);
+const noNullChar = (value: string) => !hasNullChar(value);
+const requiredText = z
+	.string()
+	.trim()
+	.min(1)
+	.max(200)
+	.refine(noNullChar, INVALID_CHARACTER);
 const dateTime = z.iso.datetime({ offset: true });
 
 // Intl also accepts bare offsets such as "+05:00", which are not IANA names.
@@ -34,7 +42,11 @@ const fields = {
 	endsAt: dateTime,
 	timezone: z.string().refine(isTimeZone, "Unknown timezone"),
 	location: requiredText,
-	description: z.string().trim().max(2000),
+	description: z
+		.string()
+		.trim()
+		.max(2000)
+		.refine(noNullChar, INVALID_CHARACTER),
 	category: z.enum(event_category),
 	format: z.enum(event_format),
 	// Upper bounds are those of the integer and numeric(12,2) columns.
@@ -43,6 +55,7 @@ const fields = {
 	registrationLink: z
 		.string()
 		.trim()
+		.refine(noNullChar, INVALID_CHARACTER)
 		.refine(isRegistrationLink, INVALID_REGISTRATION_LINK),
 };
 
