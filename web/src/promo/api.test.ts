@@ -111,14 +111,17 @@ describe("fetchEventInformation", () => {
 		await expect(
 			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toEqual({
-			name: "Spring Meetup",
-			date: "Thursday, 15 January 2099",
-			time: "18:30",
-			startsAt: "2099-01-15T18:30:00+00:00",
-			endsAt: "2099-01-15T20:30:00+00:00",
-			endTime: "20:30",
-			location: "Community Hall",
-			registrationLink: "https://example.com/register",
+			status: "loaded",
+			eventInformation: {
+				name: "Spring Meetup",
+				date: "Thursday, 15 January 2099",
+				time: "18:30",
+				startsAt: "2099-01-15T18:30:00+00:00",
+				endsAt: "2099-01-15T20:30:00+00:00",
+				endTime: "20:30",
+				location: "Community Hall",
+				registrationLink: "https://example.com/register",
+			},
 		});
 		expect(getEvent).toHaveBeenCalledWith(
 			{ param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
@@ -137,28 +140,32 @@ describe("fetchEventInformation", () => {
 		await expect(
 			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
 		).resolves.toMatchObject({
-			date: "Thursday, 15 January 2099",
-			time: "18:30",
+			status: "loaded",
+			eventInformation: {
+				date: "Thursday, 15 January 2099",
+				time: "18:30",
+			},
 		});
 	});
 
-	it("returns placeholders when the event is missing", async () => {
+	it("returns not_found when the event is missing", async () => {
 		getEvent.mockResolvedValue(
 			jsonResponse({ error: { code: "not_found" } }, 404),
 		);
 
 		await expect(
 			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({
-			name: "Event",
-			date: "—",
-			time: "—",
-			startsAt: null,
-			endsAt: null,
-			endTime: "—",
-			location: "—",
-			registrationLink: null,
-		});
+		).resolves.toEqual({ status: "not_found" });
+	});
+
+	it("returns unauthorized when the event request is 401", async () => {
+		getEvent.mockResolvedValue(
+			jsonResponse({ error: { message: "Sign in required" } }, 401),
+		);
+
+		await expect(
+			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
+		).resolves.toEqual({ status: "unauthorized" });
 	});
 });
 

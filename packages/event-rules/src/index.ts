@@ -1,4 +1,5 @@
 export const NAME_NEEDS_LETTER = "Must include a letter";
+export const INVALID_CHARACTER = "Contains an invalid character";
 export const INVALID_REGISTRATION_LINK = "Enter a valid link";
 export const ONLINE_NEEDS_LINK = "An online event needs a valid meeting link";
 export const DATE_IN_PAST = "Cannot be in the past";
@@ -17,6 +18,10 @@ export type EventTimes = {
 
 export function hasLetter(value: string) {
 	return /\p{L}/u.test(value);
+}
+
+export function hasNullChar(value: string) {
+	return value.includes("\0");
 }
 
 // Format only: http(s) and a hostname with a real-looking domain. Not a reachability check.

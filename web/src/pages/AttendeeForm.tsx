@@ -1,3 +1,4 @@
+import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
 import { type FormEvent, useState } from "react";
 
 export type AttendeeInput = {
@@ -34,14 +35,27 @@ export function AttendeeForm({
 		initial?.source ?? null,
 	);
 	const [saving, setSaving] = useState(false);
+	const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
+	const shownErrors = { ...fieldErrors, ...localErrors };
 
 	async function handleSubmit(e: FormEvent) {
 		e.preventDefault();
+		const next: Record<string, string> = {};
+		const trimmedName = name.trim();
+		const trimmedEmail = email.trim();
+		if (hasNullChar(trimmedName)) next.name = INVALID_CHARACTER;
+		if (trimmedEmail && hasNullChar(trimmedEmail))
+			next.email = INVALID_CHARACTER;
+		if (Object.keys(next).length > 0) {
+			setLocalErrors(next);
+			return;
+		}
+		setLocalErrors({});
 		setSaving(true);
 		try {
 			await onSubmit({
-				name: name.trim(),
-				email: email.trim() || null,
+				name: trimmedName,
+				email: trimmedEmail || null,
 				source,
 			});
 		} finally {
@@ -60,9 +74,10 @@ export function AttendeeForm({
 					className={inputClass}
 					value={name}
 					required
+					maxLength={200}
 					onChange={(e) => setName(e.target.value)}
 				/>
-				{fieldErrors.name && <span role="alert">{fieldErrors.name}</span>}
+				{shownErrors.name && <span role="alert">{shownErrors.name}</span>}
 			</label>
 			<label className="grid gap-1">
 				<span>Email</span>
@@ -70,9 +85,10 @@ export function AttendeeForm({
 					className={inputClass}
 					type="email"
 					value={email}
+					maxLength={320}
 					onChange={(e) => setEmail(e.target.value)}
 				/>
-				{fieldErrors.email && <span role="alert">{fieldErrors.email}</span>}
+				{shownErrors.email && <span role="alert">{shownErrors.email}</span>}
 			</label>
 			<label className="grid gap-1">
 				<span>How did you hear about this event?</span>

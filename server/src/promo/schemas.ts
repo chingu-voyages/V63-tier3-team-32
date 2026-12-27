@@ -1,3 +1,4 @@
+import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
 import { z } from "zod";
 
 export const PROMO_TONES = [
@@ -29,7 +30,9 @@ export const PROMO_PURPOSES = [
 
 export const PurposeEnum = z.enum(PROMO_PURPOSES);
 
-const requiredText = (max: number) => z.string().trim().min(1).max(max);
+const noNullChar = (value: string) => !hasNullChar(value);
+const requiredText = (max: number) =>
+	z.string().trim().min(1).max(max).refine(noNullChar, INVALID_CHARACTER);
 
 export const CreatePromoBriefSchema = z.strictObject({
 	promoDate: z.iso.date(),
@@ -41,7 +44,11 @@ export const CreatePromoBriefSchema = z.strictObject({
 
 export type CreatePromoBrief = z.infer<typeof CreatePromoBriefSchema>;
 
-const draftText = z.string().trim().min(1);
+const draftText = z
+	.string()
+	.trim()
+	.min(1)
+	.refine(noNullChar, INVALID_CHARACTER);
 
 export const PromoDraftOutputSchema = z.object({
 	emailSubject: draftText,

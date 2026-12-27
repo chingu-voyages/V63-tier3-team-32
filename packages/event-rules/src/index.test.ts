@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	DATE_IN_PAST,
 	hasLetter,
+	hasNullChar,
 	hasStarted,
 	isRegistrationLink,
 	MIN_DURATION,
@@ -24,6 +25,17 @@ describe("hasLetter", () => {
 
 	it.each(["12345", "2027", "---", ""])("rejects %j", (value) => {
 		expect(hasLetter(value)).toBe(false);
+	});
+});
+
+describe("hasNullChar", () => {
+	it("detects a null character", () => {
+		expect(hasNullChar("QA\0Name")).toBe(true);
+		expect(hasNullChar("\0")).toBe(true);
+	});
+
+	it("accepts ordinary text", () => {
+		expect(hasNullChar("Spring Meetup")).toBe(false);
 	});
 });
 

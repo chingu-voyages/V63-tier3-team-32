@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import { SignInPrompt } from "../components/SignInPrompt";
+import { isUuid } from "../lib/eventId";
 import { AttendeeForm, type AttendeeInput } from "./AttendeeForm";
 import { CompleteEvent } from "./CompleteEvent";
 
@@ -51,7 +52,10 @@ function formatTime(iso: string, timeZone: string) {
 async function failure(res: Response) {
 	const body = (await res.json().catch(() => ({}))) as ApiFailure;
 	return {
-		message: body.error?.message ?? "Something went wrong",
+		message:
+			res.status === 404
+				? "Event not found"
+				: (body.error?.message ?? "Something went wrong"),
 		fields: body.error?.fields ?? {},
 	};
 }
@@ -118,6 +122,10 @@ export function EventPage() {
 
 	useEffect(() => {
 		let current = true;
+		if (!isUuid(eventId)) {
+			setLoadError("Event not found");
+			return;
+		}
 		(async () => {
 			const res = await client.api.events[":id"].$get(
 				{ param: { id: eventId } },
@@ -162,7 +170,10 @@ export function EventPage() {
 				"check-in"
 			];
 		const params = { param: { eventId, registrationId: a.registrationId } };
-		const res = await (checkedIn ? route.$post(params) : route.$delete(params));
+		const headers = await getOrganizerAuthHeaders();
+		const res = await (checkedIn
+			? route.$post(params, { headers })
+			: route.$delete(params, { headers }));
 		if (!res.ok) {
 			setLoadError((await failure(res)).message);
 			return;
@@ -178,22 +189,29 @@ export function EventPage() {
 	}
 
 	async function save(input: AttendeeInput) {
+		const headers = await getOrganizerAuthHeaders();
 		const res =
 			editing === "new" || editing === null
-				? await client.api.events[":eventId"].registrations.$post({
-						param: { eventId },
-						json: {
-							name: input.name,
-							email: input.email ?? undefined,
-							source: input.source ?? undefined,
+				? await client.api.events[":eventId"].registrations.$post(
+						{
+							param: { eventId },
+							json: {
+								name: input.name,
+								email: input.email ?? undefined,
+								source: input.source ?? undefined,
+							},
 						},
-					})
+						{ headers },
+					)
 				: await client.api.events[":eventId"].registrations[
 						":registrationId"
-					].$patch({
-						param: { eventId, registrationId: editing.registrationId },
-						json: input,
-					});
+					].$patch(
+						{
+							param: { eventId, registrationId: editing.registrationId },
+							json: input,
+						},
+						{ headers },
+					);
 		if (!res.ok) {
 			const f = await failure(res);
 			setFormError(f.message);
@@ -247,7 +265,7 @@ export function EventPage() {
 							)}
 						</>
 					)}
-					{event.status === "draft" && !hasStarted(event.startsAt) && (
+					{event.status === "draft" && (
 						<Link to={`/events/${eventId}/edit`}>Edit event</Link>
 					)}
 				</p>

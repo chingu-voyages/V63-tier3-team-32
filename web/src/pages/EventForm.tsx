@@ -1,6 +1,8 @@
 import { Constants } from "@event-planner/db-types";
 import {
 	hasLetter,
+	hasNullChar,
+	INVALID_CHARACTER,
 	INVALID_REGISTRATION_LINK,
 	isRegistrationLink,
 	MIN_ATTENDANCE,
@@ -27,6 +29,10 @@ const ZONES = [
 
 const inputClass =
 	"w-full rounded border border-line bg-surface px-3 py-1.5 text-fg";
+
+function hasAtMostTwoDecimals(value: number) {
+	return Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+}
 
 export type EventFormValues = {
 	name: string;
@@ -72,11 +78,12 @@ function Field({
 		<div className="grid gap-1">
 			<label htmlFor={name}>{text}</label>
 			{children}
-			{error && (
-				<span role="alert" id={`${name}-error`}>
-					{error}
-				</span>
-			)}
+			<span
+				className="mt-1 min-h-5 text-sm"
+				{...(error ? { role: "alert", id: `${name}-error` } : {})}
+			>
+				{error ?? ""}
+			</span>
 		</div>
 	);
 }
@@ -134,6 +141,7 @@ export function EventForm({
 		const next: Record<string, string> = {};
 		const name = text("name");
 		if (!name) next.name = "Required";
+		else if (hasNullChar(name)) next.name = INVALID_CHARACTER;
 		else if (!hasLetter(name)) next.name = NAME_NEEDS_LETTER;
 
 		const startsAt = instant("start");
@@ -150,6 +158,8 @@ export function EventForm({
 
 		const location = text("location");
 		if (!location && requireListing) next.location = "Required";
+		else if (location && hasNullChar(location))
+			next.location = INVALID_CHARACTER;
 		else if (location) {
 			const venue = venueError(text("format"), location);
 			if (venue) next.location = venue;
@@ -170,17 +180,31 @@ export function EventForm({
 
 		const registrationLink = text("registrationLink");
 		if (!registrationLink && requireListing) next.registrationLink = "Required";
-		else if (registrationLink && !isRegistrationLink(registrationLink)) {
+		else if (registrationLink && hasNullChar(registrationLink)) {
+			next.registrationLink = INVALID_CHARACTER;
+		} else if (registrationLink && !isRegistrationLink(registrationLink)) {
 			next.registrationLink = INVALID_REGISTRATION_LINK;
+		}
+
+		const ticketPriceText = text("ticketPrice");
+		const ticketPrice = ticketPriceText ? Number(ticketPriceText) : undefined;
+		if (ticketPriceText) {
+			if (!Number.isFinite(ticketPrice) || (ticketPrice as number) < 0) {
+				next.ticketPrice = "Must be 0 or more";
+			} else if (!hasAtMostTwoDecimals(ticketPrice as number)) {
+				next.ticketPrice = "Must have at most 2 decimal places";
+			}
+		}
+
+		const description = text("description");
+		if (description && hasNullChar(description)) {
+			next.description = INVALID_CHARACTER;
 		}
 
 		if (Object.keys(next).length > 0) {
 			setErrors(next);
 			return;
 		}
-
-		const ticketPrice = text("ticketPrice");
-		const description = text("description");
 		const payload: EventFormPayload = {
 			name,
 			...(startsAt ? { startsAt } : editing ? { startsAt: null } : {}),
@@ -191,7 +215,7 @@ export function EventForm({
 			category: text("category") as (typeof event_category)[number],
 			format: text("format") as (typeof event_format)[number],
 			targetAttendance: targetAttendance ?? (editing ? null : undefined),
-			ticketPrice: ticketPrice ? Number(ticketPrice) : editing ? 0 : undefined,
+			ticketPrice: ticketPrice ?? (editing ? 0 : undefined),
 			registrationLink: registrationLink || (editing ? null : undefined),
 		};
 
@@ -209,7 +233,7 @@ export function EventForm({
 		<form
 			ref={formRef}
 			onSubmit={submit}
-			className="grid max-w-3xl gap-4 rounded border border-line bg-surface p-4 sm:grid-cols-2"
+			className="grid max-w-3xl items-start gap-4 rounded border border-line bg-surface p-4 sm:grid-cols-2"
 			noValidate
 		>
 			<div className="sm:col-span-2">

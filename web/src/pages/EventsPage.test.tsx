@@ -22,6 +22,7 @@ vi.mock("../supabase", () => ({
 			getSession: async () => ({
 				data: { session: { access_token: "test-token" } },
 			}),
+			getUser: async () => ({ data: { user: null } }),
 		},
 	}),
 }));

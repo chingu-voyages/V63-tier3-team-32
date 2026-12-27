@@ -6,14 +6,18 @@ import {
 	within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "./routes";
+
+const auth = vi.hoisted(() => ({
+	getSession: vi.fn(),
+}));
 
 vi.mock("./supabase", () => ({
 	getSupabaseClient: () => ({
 		auth: {
-			getSession: () =>
-				Promise.resolve({ data: { session: null }, error: null }),
+			getSession: auth.getSession,
+			getUser: async () => ({ data: { user: null } }),
 			signInAnonymously: () =>
 				Promise.resolve({ data: { session: null }, error: null }),
 		},
@@ -27,14 +31,17 @@ vi.mock("@hcaptcha/react-hcaptcha", () => ({
 vi.mock("./promo/api", () => ({
 	fetchEventInformation: () =>
 		Promise.resolve({
-			name: "Spring Meetup",
-			date: "2099-12-25",
-			time: "00:00",
-			startsAt: "2099-12-25T00:00:00+00:00",
-			endsAt: "2099-12-25T02:00:00+00:00",
-			endTime: "02:00",
-			location: "Community Hall",
-			registrationLink: null,
+			status: "loaded",
+			eventInformation: {
+				name: "Spring Meetup",
+				date: "2099-12-25",
+				time: "00:00",
+				startsAt: "2099-12-25T00:00:00+00:00",
+				endsAt: "2099-12-25T02:00:00+00:00",
+				endTime: "02:00",
+				location: "Community Hall",
+				registrationLink: null,
+			},
 		}),
 	fetchPreferences: () => Promise.resolve({ status: "none" }),
 	generatePromotion: () =>
@@ -101,7 +108,14 @@ function renderAt(path: string) {
 	return router;
 }
 
-afterEach(cleanup);
+beforeEach(() => {
+	auth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+});
+
+afterEach(() => {
+	cleanup();
+	vi.resetAllMocks();
+});
 
 describe("layout (every page)", () => {
 	it.each([
@@ -183,15 +197,15 @@ describe("landing page", () => {
 		expect(within(main).getAllByRole("heading", { level: 1 })).toHaveLength(1);
 	});
 
-	it('has a "Try as guest" link to the sign-in page', () => {
+	it('has a "Try as guest" link to the sign-in page', async () => {
 		renderAt("/");
-		const cta = screen.getByRole("link", { name: /try as guest/i });
+		const cta = await screen.findByRole("link", { name: /try as guest/i });
 		expect(cta.getAttribute("href")).toBe("/sign-in");
 	});
 
 	it('opens the sign-in page from "Try as guest"', async () => {
 		const router = renderAt("/");
-		fireEvent.click(screen.getByRole("link", { name: /try as guest/i }));
+		fireEvent.click(await screen.findByRole("link", { name: /try as guest/i }));
 		expect(router.state.location.pathname).toBe("/sign-in");
 		expect(
 			await screen.findByRole("heading", { name: "Sign in" }),
@@ -199,6 +213,17 @@ describe("landing page", () => {
 		expect(
 			await screen.findByRole("button", { name: /continue as guest/i }),
 		).toBeTruthy();
+	});
+
+	it("hides Try as guest and links to events when a session exists", async () => {
+		auth.getSession.mockResolvedValue({
+			data: { session: { access_token: "guest-token" } },
+			error: null,
+		});
+		renderAt("/");
+		const cta = await screen.findByRole("link", { name: /go to events/i });
+		expect(cta.getAttribute("href")).toBe("/events");
+		expect(screen.queryByRole("link", { name: /try as guest/i })).toBeNull();
 	});
 });
 

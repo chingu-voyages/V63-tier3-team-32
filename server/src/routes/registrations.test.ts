@@ -140,6 +140,24 @@ describe("POST /registrations", () => {
 			"name",
 			"source",
 		]);
+		expect(body.error.fields).toMatchObject({ name: "Required" });
+	});
+
+	it.each([
+		["name", "Ada\0Lovelace"],
+		["email", "ada\0@example.com"],
+	])("rejects a null character in %s", async (field, value) => {
+		const res = await request(organizer, "POST", base(), {
+			name: "Ada Lovelace",
+			[field]: value,
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: { [field]: "Contains an invalid character" },
+			},
+		});
 	});
 
 	it("rejects a body that is not JSON", async () => {

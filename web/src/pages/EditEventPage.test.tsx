@@ -23,6 +23,7 @@ vi.mock("../supabase", () => ({
 			getSession: async () => ({
 				data: { session: { access_token: "test-token" } },
 			}),
+			getUser: async () => ({ data: { user: null } }),
 		},
 	}),
 }));
@@ -383,6 +384,23 @@ describe("edit event page", () => {
 		).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 		expect(api.patchEvent).not.toHaveBeenCalled();
+	});
+
+	it("lets a draft be edited even after the stored start has passed", async () => {
+		api.getEvent.mockImplementation(() =>
+			reply({
+				...event,
+				status: "draft",
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			}),
+		);
+		renderPage();
+		expect(await screen.findByDisplayValue("Spring Meetup")).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+		expect(
+			screen.queryByText("This event has started and cannot be edited."),
+		).toBeNull();
 	});
 
 	it("sends ticketPrice as 0 when cleared", async () => {

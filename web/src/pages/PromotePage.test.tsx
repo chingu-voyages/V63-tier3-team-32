@@ -75,7 +75,10 @@ async function renderPage() {
 }
 
 beforeEach(() => {
-	promoApi.fetchEventInformation.mockResolvedValue(eventInformation);
+	promoApi.fetchEventInformation.mockResolvedValue({
+		status: "loaded",
+		eventInformation,
+	});
 	promoApi.fetchPreferences.mockResolvedValue({ status: "none" });
 	promoApi.savePreferences.mockResolvedValue({
 		status: "saved",
@@ -94,6 +97,23 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.resetAllMocks();
+});
+
+describe("promote page missing event", () => {
+	it("shows Event not found when the event is missing", async () => {
+		promoApi.fetchEventInformation.mockResolvedValue({ status: "not_found" });
+		const router = createMemoryRouter(routes, {
+			initialEntries: ["/events/16fd2706-8baf-433b-82eb-8c7fada847da/promote"],
+		});
+		render(<RouterProvider router={router} />);
+		expect(await screen.findByRole("alert")).toHaveProperty(
+			"textContent",
+			"Event not found",
+		);
+		expect(
+			screen.queryByRole("heading", { name: /Promote · Event/i }),
+		).toBeNull();
+	});
 });
 
 describe("promote page custom fields", () => {
@@ -232,9 +252,12 @@ describe("promote page generate", () => {
 
 	it("does not offer an edit link once the event has started", async () => {
 		promoApi.fetchEventInformation.mockResolvedValue({
-			...eventInformation,
-			startsAt: "2020-01-10T18:30:00+00:00",
-			endsAt: "2020-01-10T20:30:00+00:00",
+			status: "loaded",
+			eventInformation: {
+				...eventInformation,
+				startsAt: "2020-01-10T18:30:00+00:00",
+				endsAt: "2020-01-10T20:30:00+00:00",
+			},
 		});
 		await renderPage();
 		expect(
@@ -244,7 +267,10 @@ describe("promote page generate", () => {
 	});
 
 	it("saves the current brief before generating", async () => {
-		promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+		promoApi.fetchEventInformation.mockResolvedValue({
+			status: "loaded",
+			eventInformation: completeEventInformation,
+		});
 		await renderPage();
 		fillCallToAction("Sign up this week");
 		fireEvent.click(screen.getByRole("button", { name: "Generate" }));
@@ -268,7 +294,10 @@ describe("promote page generate", () => {
 	});
 
 	it("does not generate when the brief cannot be saved", async () => {
-		promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+		promoApi.fetchEventInformation.mockResolvedValue({
+			status: "loaded",
+			eventInformation: completeEventInformation,
+		});
 		promoApi.savePreferences.mockResolvedValueOnce({
 			status: "error",
 			message: "Could not save the promo brief.",
@@ -284,7 +313,10 @@ describe("promote page generate", () => {
 	});
 
 	it("shows a loading state and then the three draft texts", async () => {
-		promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+		promoApi.fetchEventInformation.mockResolvedValue({
+			status: "loaded",
+			eventInformation: completeEventInformation,
+		});
 		let finish: (value: unknown) => void = () => undefined;
 		promoApi.generatePromotion.mockImplementation(
 			() =>
@@ -309,8 +341,37 @@ describe("promote page generate", () => {
 		expect(screen.getByText("Spring Meetup is coming.")).toBeTruthy();
 	});
 
+	it("renders markdown in the email body and social caption", async () => {
+		promoApi.fetchEventInformation.mockResolvedValue({
+			status: "loaded",
+			eventInformation: completeEventInformation,
+		});
+		promoApi.generatePromotion.mockResolvedValueOnce({
+			status: "generated",
+			draft: {
+				emailSubject: "Join Spring Meetup",
+				emailBody: "Hello\\n\\n**Community Hall**\\n\\n- Register today",
+				socialCaption: "See you at *Community Hall*",
+			},
+		});
+
+		await renderPage();
+		fillCallToAction();
+		fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+
+		expect(await screen.findByText("Join Spring Meetup")).toBeTruthy();
+		expect(
+			screen.getByText("Community Hall", { selector: "strong" }),
+		).toBeTruthy();
+		expect(screen.getByText("Register today").closest("li")).toBeTruthy();
+		expect(screen.getByText("Community Hall", { selector: "em" })).toBeTruthy();
+	});
+
 	it("shows an error and Retry after a failed generate", async () => {
-		promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+		promoApi.fetchEventInformation.mockResolvedValue({
+			status: "loaded",
+			eventInformation: completeEventInformation,
+		});
 		promoApi.generatePromotion.mockResolvedValueOnce({
 			status: "error",
 			message: "Could not generate the promotion draft. Retry.",
@@ -334,7 +395,10 @@ describe("promote page generate", () => {
 });
 
 async function generateReadyDraft() {
-	promoApi.fetchEventInformation.mockResolvedValue(completeEventInformation);
+	promoApi.fetchEventInformation.mockResolvedValue({
+		status: "loaded",
+		eventInformation: completeEventInformation,
+	});
 	await renderPage();
 	fillCallToAction();
 	fireEvent.click(screen.getByRole("button", { name: "Generate" }));
@@ -354,10 +418,10 @@ describe("promote page revise", () => {
 		expect(screen.getByLabelText("Revision instructions")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Shorter" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Friendlier" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Revise" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Improve" })).toBeTruthy();
 		expect(screen.getByText("3 revisions left")).toBeTruthy();
 		expect(
-			(screen.getByRole("button", { name: "Revise" }) as HTMLButtonElement)
+			(screen.getByRole("button", { name: "Improve" }) as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
 	});
@@ -365,7 +429,7 @@ describe("promote page revise", () => {
 	it("revises the three draft texts and decrements remaining revisions", async () => {
 		await generateReadyDraft();
 		fillRevisionInstruction("Make it shorter");
-		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+		fireEvent.click(screen.getByRole("button", { name: "Improve" }));
 
 		expect(await screen.findByText("Spring Meetup this Saturday")).toBeTruthy();
 		expect(
@@ -383,12 +447,12 @@ describe("promote page revise", () => {
 		);
 	});
 
-	it("disables Revise when no revisions remain", async () => {
+	it("disables Improve when no revisions remain", async () => {
 		await generateReadyDraft();
 
 		for (const remaining of [3, 2, 1] as const) {
-			fillRevisionInstruction(`Revise with ${remaining} left`);
-			fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+			fillRevisionInstruction(`Improve with ${remaining} left`);
+			fireEvent.click(screen.getByRole("button", { name: "Improve" }));
 			await waitFor(() => {
 				expect(promoApi.revisePromotion).toHaveBeenCalledTimes(4 - remaining);
 			});
@@ -397,17 +461,17 @@ describe("promote page revise", () => {
 		expect(await screen.findByText("0 revisions left")).toBeTruthy();
 		fillRevisionInstruction("Try again anyway");
 		expect(
-			(screen.getByRole("button", { name: "Revise" }) as HTMLButtonElement)
+			(screen.getByRole("button", { name: "Improve" }) as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
-		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+		fireEvent.click(screen.getByRole("button", { name: "Improve" }));
 		expect(promoApi.revisePromotion).toHaveBeenCalledTimes(3);
 	});
 
 	it("resets remaining revisions to 3 on a new Generate", async () => {
 		await generateReadyDraft();
 		fillRevisionInstruction("Friendlier");
-		fireEvent.click(screen.getByRole("button", { name: "Revise" }));
+		fireEvent.click(screen.getByRole("button", { name: "Improve" }));
 		expect(await screen.findByText("2 revisions left")).toBeTruthy();
 
 		promoApi.generatePromotion.mockResolvedValueOnce({

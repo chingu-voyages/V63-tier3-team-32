@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
+import { getSupabaseClient } from "../supabase";
 
 const features = [
 	{
@@ -17,7 +19,34 @@ const features = [
 
 const steps = ["Create", "Promote", "Check in", "Analyse"];
 
+const ctaClass =
+	"inline-block rounded bg-primary px-6 py-2 font-semibold text-primary-fg no-underline hover:opacity-90";
+
+type SessionStatus = "checking" | "signed_in" | "signed_out";
+
 export function Landing() {
+	const [sessionStatus, setSessionStatus] = useState<SessionStatus>("checking");
+
+	useEffect(() => {
+		let ignore = false;
+
+		async function loadSession() {
+			const { data, error } = await getSupabaseClient().auth.getSession();
+			if (ignore) return;
+			if (error || !data.session?.access_token) {
+				setSessionStatus("signed_out");
+				return;
+			}
+			setSessionStatus("signed_in");
+		}
+
+		loadSession();
+
+		return () => {
+			ignore = true;
+		};
+	}, []);
+
 	return (
 		<>
 			<section className="py-8 text-center">
@@ -26,12 +55,21 @@ export function Landing() {
 					Plan events and know what worked. Track attendees, check them in on
 					the day, then get your figures and an AI summary of the results.
 				</p>
-				<Link
-					to="/sign-in"
-					className="inline-block rounded bg-primary px-6 py-2 font-semibold text-primary-fg no-underline hover:opacity-90"
-				>
-					Try as guest
-				</Link>
+				{sessionStatus === "checking" && (
+					<p className="text-muted" role="status">
+						Checking session…
+					</p>
+				)}
+				{sessionStatus === "signed_in" && (
+					<Link to="/events" className={ctaClass}>
+						Go to events
+					</Link>
+				)}
+				{sessionStatus === "signed_out" && (
+					<Link to="/sign-in" className={ctaClass}>
+						Try as guest
+					</Link>
+				)}
 			</section>
 
 			<section aria-label="Features" className="my-8 grid gap-4 sm:grid-cols-3">

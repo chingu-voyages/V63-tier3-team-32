@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routes } from "../routes";
 
 const api = vi.hoisted(() => ({ create: vi.fn(), publish: vi.fn() }));
+const auth = vi.hoisted(() => ({
+	getSession: vi.fn(),
+}));
 
 vi.mock("../api", () => ({
 	client: {
@@ -31,9 +34,8 @@ vi.mock("../api", () => ({
 vi.mock("../supabase", () => ({
 	getSupabaseClient: () => ({
 		auth: {
-			getSession: async () => ({
-				data: { session: { access_token: "test-token" } },
-			}),
+			getSession: auth.getSession,
+			getUser: async () => ({ data: { user: null } }),
 		},
 	}),
 }));
@@ -72,6 +74,9 @@ const publish = () =>
 beforeEach(() => {
 	api.create.mockImplementation(() => reply({ id: "evt-9" }));
 	api.publish.mockImplementation(() => reply({ id: "evt-9" }));
+	auth.getSession.mockResolvedValue({
+		data: { session: { access_token: "test-token" } },
+	});
 });
 
 afterEach(() => {
@@ -292,6 +297,8 @@ describe("new event page", () => {
 		["Start date", "2020-01-01", "Must be later than now"],
 		["Expected attendance", "0", "Must be at least 1"],
 		["Registration link", "https://g..", "Enter a valid link"],
+		["Ticket price", "-1", "Must be 0 or more"],
+		["Ticket price", "1.005", "Must have at most 2 decimal places"],
 	])("does not send when %s is %j", async (field, value, message) => {
 		renderPage();
 		fillRequired();
@@ -330,6 +337,16 @@ describe("new event page", () => {
 		type(/^Location/, "https://zoom.us/j/123456");
 		submit();
 		await waitFor(() => expect(api.create).toHaveBeenCalled());
+	});
+
+	it("asks the user to sign in when there is no session", async () => {
+		auth.getSession.mockResolvedValue({ data: { session: null } });
+		renderPage();
+		expect(await screen.findByText("Please sign in to continue.")).toBeTruthy();
+		expect(screen.queryByLabelText(/^Name/)).toBeNull();
+		expect(
+			screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+		).toBe("/sign-in?returnTo=%2Fevents%2Fnew");
 	});
 
 	it("asks the user to sign in when save returns 401", async () => {

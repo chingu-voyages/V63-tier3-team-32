@@ -1,13 +1,25 @@
 import { Constants } from "@event-planner/db-types";
+import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
 import { z } from "zod";
 
 const { registration_source } = Constants.public.Enums;
 
+const noNullChar = (value: string) => !hasNullChar(value);
+
 const fields = {
-	name: z.string().trim().min(1).max(200),
-	email: z.email().max(320),
+	name: z.string().trim().min(1).max(200).refine(noNullChar, INVALID_CHARACTER),
+	email: z
+		.string()
+		.max(320)
+		.refine(noNullChar, INVALID_CHARACTER)
+		.pipe(z.email()),
 	source: z.enum(registration_source),
-	segment: z.string().trim().min(1).max(200),
+	segment: z
+		.string()
+		.trim()
+		.min(1)
+		.max(200)
+		.refine(noNullChar, INVALID_CHARACTER),
 };
 
 export const CreateRegistrationSchema = z.strictObject({
@@ -28,8 +40,18 @@ export const UpdateRegistrationSchema = z
 	.refine((r) => Object.keys(r).length > 0, "Nothing to change");
 
 export const ListRegistrationsQuerySchema = z.object({
-	name: z.string().trim().min(1).optional(),
-	registrationId: z.string().trim().min(1).optional(),
+	name: z
+		.string()
+		.trim()
+		.min(1)
+		.refine(noNullChar, INVALID_CHARACTER)
+		.optional(),
+	registrationId: z
+		.string()
+		.trim()
+		.min(1)
+		.refine(noNullChar, INVALID_CHARACTER)
+		.optional(),
 });
 
 export type CreateRegistration = z.infer<typeof CreateRegistrationSchema>;
