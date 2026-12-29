@@ -25,6 +25,16 @@ vi.mock("../promo/api", () => ({
 	revisePromotion: promoApi.revisePromotion,
 }));
 
+vi.mock("../supabase", () => ({
+	getSupabaseClient: () => ({
+		auth: {
+			onAuthStateChange: () => ({
+				data: { subscription: { unsubscribe: () => {} } },
+			}),
+		},
+	}),
+}));
+
 const eventInformation = {
 	name: "Spring Meetup",
 	date: "2099-12-25",
