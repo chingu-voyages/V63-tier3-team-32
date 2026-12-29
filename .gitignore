@@ -9,8 +9,13 @@ node_modules/
 .env.*
 !.env.example
 
-# Local-only Cursor AI context settings
+# Local Cursor settings
 .cursorignore
 dist/
 *.tsbuildinfo
 .cursor/
+.agents/
+skills-lock.json
+
+# Local demo scripts
+supabase/snippets/

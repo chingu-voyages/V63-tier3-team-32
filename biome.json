@@ -8,6 +8,7 @@
 			"!**/node_modules",
 			"!**/dist",
 			"!pnpm-lock.yaml",
+			"!skills-lock.json",
 			"!packages/db-types/src/database.types.ts",
 			"!.cursor/*"
 		]
