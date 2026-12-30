@@ -10,5 +10,8 @@ export default defineConfig({
 	test: {
 		environment: "happy-dom",
 		globals: false,
+		env: {
+			VITE_HCAPTCHA_SITE_KEY: "10000000-ffff-ffff-ffff-000000000001",
+		},
 	},
 });
