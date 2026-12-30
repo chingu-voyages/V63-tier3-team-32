@@ -9,76 +9,86 @@ import {
 } from "../sessionActivity";
 import { getSupabaseClient } from "../supabase";
 
+const ACTIVITY_EVENTS = [
+	"mousemove",
+	"keydown",
+	"scroll",
+	"resize",
+	"blur",
+	"click",
+] as const satisfies ReadonlyArray<keyof WindowEventMap>;
+
 export function SessionActivityTracker() {
 	const navigate = useNavigate();
 
 	useEffect(() => {
+		const { auth } = getSupabaseClient();
 		let timeoutId: number | undefined;
-		let signedIn = false;
+		let isSignedIn = false;
 
 		async function signOutIdleUser() {
+			stopTracking();
 			clearUserActivity();
-			await getSupabaseClient().auth.signOut();
+			await auth.signOut();
 			navigate("/");
 		}
 
-		function startSignoutTimer() {
+		function startSignOutTimer(lastActivity: number) {
 			window.clearTimeout(timeoutId);
-
-			const lastActivity = getLastUserActivity();
-			const timeSinceLastActivity = lastActivity
-				? Date.now() - lastActivity
-				: 0;
-			const timeRemaining = USER_IDLE_TIMEOUT - timeSinceLastActivity;
-
-			if (timeRemaining > 0) {
-				timeoutId = window.setTimeout(signOutIdleUser, timeRemaining);
-			}
+			const timeRemaining = USER_IDLE_TIMEOUT - (Date.now() - lastActivity);
+			// Supabase auth calls belong outside the onAuthStateChange callback.
+			timeoutId = window.setTimeout(
+				signOutIdleUser,
+				Math.max(timeRemaining, 0),
+			);
 		}
 
 		function handleActivity() {
-			if (!signedIn) return;
-			recordUserActivity();
-			startSignoutTimer();
+			const now = Date.now();
+			recordUserActivity(now);
+			startSignOutTimer(now);
 		}
 
-		async function startSession() {
-			const {
-				data: { user },
-			} = await getSupabaseClient().auth.getUser();
+		function startTracking() {
+			isSignedIn = true;
+			const lastActivity = getLastUserActivity();
 
-			if (!user) return;
-
-			signedIn = true;
-
-			if (getLastUserActivity() === null && isUserActive()) {
-				signOutIdleUser();
+			if (lastActivity !== null && !isUserActive()) {
+				startSignOutTimer(lastActivity);
 				return;
 			}
 
-			if (getLastUserActivity() === null) {
-				recordUserActivity();
+			const activity = lastActivity ?? Date.now();
+			if (lastActivity === null) recordUserActivity(activity);
+			startSignOutTimer(activity);
+			for (const eventName of ACTIVITY_EVENTS) {
+				window.addEventListener(eventName, handleActivity);
 			}
-
-			startSignoutTimer();
-			window.addEventListener("mousemove", handleActivity);
-			window.addEventListener("keydown", handleActivity);
-			window.addEventListener("scroll", handleActivity);
-			window.addEventListener("resize", handleActivity);
-			window.addEventListener("blur", handleActivity);
-			window.addEventListener("click", handleActivity);
 		}
 
-		void startSession();
+		function stopTracking() {
+			isSignedIn = false;
+			window.clearTimeout(timeoutId);
+			for (const eventName of ACTIVITY_EVENTS) {
+				window.removeEventListener(eventName, handleActivity);
+			}
+		}
+
+		const {
+			data: { subscription },
+		} = auth.onAuthStateChange((_event, session) => {
+			if (!session) {
+				stopTracking();
+				// A leftover time would count against the next sign-in.
+				clearUserActivity();
+				return;
+			}
+			if (!isSignedIn) startTracking();
+		});
 
 		return () => {
-			window.removeEventListener("mousemove", handleActivity);
-			window.removeEventListener("keydown", handleActivity);
-			window.removeEventListener("scroll", handleActivity);
-			window.removeEventListener("resize", handleActivity);
-			window.removeEventListener("blur", handleActivity);
-			window.removeEventListener("click", handleActivity);
-			window.clearTimeout(timeoutId);
+			subscription.unsubscribe();
+			stopTracking();
 		};
 	}, [navigate]);
 

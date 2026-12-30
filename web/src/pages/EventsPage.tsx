@@ -1,38 +1,56 @@
+import type { InferResponseType } from "hono/client";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import { SignInPrompt } from "../components/SignInPrompt";
 
-type Status = "draft" | "upcoming" | "completed";
+type EventSummary = InferResponseType<
+	(typeof client)["api"]["events"]["$get"],
+	200
+>[number];
 
-type EventSummary = {
-	id: string;
-	name: string;
-	startsAt: string | null;
-	timezone: string;
-	location: string | null;
-	targetAttendance: number | null;
-	status: Status;
-};
+type Filter = EventSummary["status"] | "all";
 
-type Filter = Status | "all";
+type EventsLoad =
+	| { status: "loading" }
+	| { status: "unauthorized" }
+	| { status: "error"; message: string }
+	| { status: "loaded"; events: ReadonlyArray<EventSummary> };
 
-const FILTERS: [Filter, string][] = [
+const UNEXPECTED_ERROR = "Something went wrong";
+
+const FILTERS = [
 	["all", "All"],
 	["upcoming", "Upcoming"],
 	["draft", "Drafts"],
 	["completed", "Completed"],
-];
+] as const satisfies ReadonlyArray<readonly [Filter, string]>;
 
-const EMPTY_MESSAGES: Record<Filter, string> = {
+const EMPTY_MESSAGES = {
 	all: "No events yet. Use New event to create one.",
 	upcoming: "No Upcoming Events",
 	draft: "No Draft Events",
 	completed: "No Completed Events",
-};
+} as const satisfies Record<Filter, string>;
 
-function formatStart(event: EventSummary) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+async function readErrorMessage(response: Response) {
+	const body: unknown = await response.json().catch(() => null);
+	if (!isRecord(body) || !isRecord(body.error)) return UNEXPECTED_ERROR;
+	const { message } = body.error;
+	return typeof message === "string" ? message : UNEXPECTED_ERROR;
+}
+
+function filterEvents(events: ReadonlyArray<EventSummary>, filter: Filter) {
+	if (filter === "all") return events;
+	return events.filter((event) => event.status === filter);
+}
+
+function formatStart(event: Readonly<EventSummary>) {
 	if (!event.startsAt) return "No date yet";
 	return new Intl.DateTimeFormat("en-GB", {
 		dateStyle: "medium",
@@ -41,40 +59,40 @@ function formatStart(event: EventSummary) {
 	}).format(new Date(event.startsAt));
 }
 
+async function loadEvents(): Promise<EventsLoad> {
+	try {
+		const response = await client.api.events.$get(
+			{ query: {} },
+			{ headers: await getOrganizerAuthHeaders() },
+		);
+		if (isUnauthorized(response)) return { status: "unauthorized" };
+		if (!response.ok) {
+			return { status: "error", message: await readErrorMessage(response) };
+		}
+		return { status: "loaded", events: await response.json() };
+	} catch (error) {
+		return {
+			status: "error",
+			message: error instanceof Error ? error.message : UNEXPECTED_ERROR,
+		};
+	}
+}
+
 export function EventsPage() {
 	const [filter, setFilter] = useState<Filter>("all");
-	const [events, setEvents] = useState<EventSummary[] | null>(null);
-	const [error, setError] = useState<string>();
-	const [needsAuth, setNeedsAuth] = useState(false);
+	const [load, setLoad] = useState<EventsLoad>({ status: "loading" });
 
 	useEffect(() => {
-		let current = true;
-		setEvents(null);
-		setError(undefined);
-		setNeedsAuth(false);
-		(async () => {
-			const res = await client.api.events.$get(
-				{ query: filter === "all" ? {} : { status: filter } },
-				{ headers: await getOrganizerAuthHeaders() },
-			);
-			if (isUnauthorized(res)) {
-				if (current) setNeedsAuth(true);
-				return;
-			}
-			if (!res.ok) {
-				const body = (await res.json().catch(() => ({}))) as {
-					error?: { message?: string };
-				};
-				throw new Error(body.error?.message ?? "Something went wrong");
-			}
-			if (current) setEvents((await res.json()) as EventSummary[]);
-		})().catch((e: Error) => current && setError(e.message));
+		let isCurrent = true;
+		loadEvents().then((result) => {
+			if (isCurrent) setLoad(result);
+		});
 		return () => {
-			current = false;
+			isCurrent = false;
 		};
-	}, [filter]);
+	}, []);
 
-	if (needsAuth) {
+	if (load.status === "unauthorized") {
 		return (
 			<section>
 				<h1>My events</h1>
@@ -82,6 +100,9 @@ export function EventsPage() {
 			</section>
 		);
 	}
+
+	const events =
+		load.status === "loaded" ? filterEvents(load.events, filter) : null;
 
 	return (
 		<section>
@@ -108,7 +129,7 @@ export function EventsPage() {
 				))}
 			</div>
 
-			{error && <p role="alert">{error}</p>}
+			{load.status === "error" && <p role="alert">{load.message}</p>}
 			{events?.length === 0 && (
 				<p className="text-muted">{EMPTY_MESSAGES[filter]}</p>
 			)}

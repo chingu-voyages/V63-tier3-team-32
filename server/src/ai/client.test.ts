@@ -173,8 +173,7 @@ describe("getModelResponse", () => {
 
 		const result = await getModelResponse({ userInput: "Say hello" });
 
-		expect(result.modelOutput).toBe("hello from the model");
-		expect(result.incompleteDetails).toBeNull();
+		expect(result).toEqual({ modelOutput: "hello from the model" });
 		expect(OpenRouter).toHaveBeenCalledWith(
 			expect.objectContaining({
 				apiKey: "test-key",
@@ -209,7 +208,6 @@ describe("getModelResponse", () => {
 		});
 
 		expect(result.modelOutput).toBe("Hello");
-		expect(result.incompleteDetails).toBeNull();
 		expect(sendResponse).toHaveBeenCalledTimes(1);
 	});
 
@@ -222,7 +220,6 @@ describe("getModelResponse", () => {
 		});
 
 		expect(result.modelOutput).toBe("ok");
-		expect(result.incompleteDetails).toBeNull();
 		expect(sendResponse).toHaveBeenCalledWith(
 			expectedSend("ping", DEFAULT_SYSTEM_PROMPT, "anthropic/claude-sonnet-4"),
 			{ retryCodes: RETRY_CODES },

@@ -5,15 +5,23 @@ import type {
 } from "@event-planner/db-types";
 import type { CreateRegistration, UpdateRegistration } from "./schemas.js";
 
-export function toRow(
-	registration: CreateRegistration,
-	eventId: string,
-	registrationId: string,
-): TablesInsert<"registrations"> {
+type RegistrationRowInput = Readonly<{
+	registration: Readonly<CreateRegistration>;
+	eventId: string;
+	registrationId: string;
+	date: string;
+}>;
+
+export function toRow({
+	registration,
+	eventId,
+	registrationId,
+	date,
+}: RegistrationRowInput): TablesInsert<"registrations"> {
 	return {
 		event_id: eventId,
 		registration_id: registrationId,
-		date: new Date().toISOString().slice(0, 10),
+		date,
 		name: registration.name,
 		email_id: registration.email,
 		source: registration.source,
@@ -23,7 +31,7 @@ export function toRow(
 
 // Fields that were not sent stay undefined, which leaves their columns alone.
 export function toChanges(
-	changes: UpdateRegistration,
+	changes: Readonly<UpdateRegistration>,
 ): TablesUpdate<"registrations"> {
 	return {
 		name: changes.name,
@@ -33,7 +41,21 @@ export function toChanges(
 	};
 }
 
-export function toRegistration(row: Tables<"registrations">) {
+type RegistrationRow = Tables<"registrations">;
+
+export type Registration = {
+	registrationId: RegistrationRow["registration_id"];
+	name: RegistrationRow["name"];
+	email: RegistrationRow["email_id"];
+	source: RegistrationRow["source"];
+	segment: RegistrationRow["segment"];
+	date: RegistrationRow["date"];
+	checkedInAt: RegistrationRow["checked_in_at"];
+	createdAt: RegistrationRow["created_at"];
+	updatedAt: RegistrationRow["updated_at"];
+};
+
+export function toRegistration(row: Readonly<RegistrationRow>): Registration {
 	return {
 		registrationId: row.registration_id,
 		name: row.name,

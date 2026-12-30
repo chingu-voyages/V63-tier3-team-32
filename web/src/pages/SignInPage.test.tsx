@@ -28,7 +28,9 @@ vi.mock("../supabase", () => ({
 	getSupabaseClient: () => ({
 		auth: {
 			getSession: auth.getSession,
-			getUser: async () => ({ data: { user: null } }),
+			onAuthStateChange: () => ({
+				data: { subscription: { unsubscribe: () => {} } },
+			}),
 			signInAnonymously: auth.signInAnonymously,
 		},
 	}),

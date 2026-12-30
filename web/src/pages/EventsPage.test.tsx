@@ -3,7 +3,6 @@ import {
 	fireEvent,
 	render,
 	screen,
-	waitFor,
 	within,
 } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -22,7 +21,9 @@ vi.mock("../supabase", () => ({
 			getSession: async () => ({
 				data: { session: { access_token: "test-token" } },
 			}),
-			getUser: async () => ({ data: { user: null } }),
+			onAuthStateChange: () => ({
+				data: { subscription: { unsubscribe: () => {} } },
+			}),
 		},
 	}),
 }));
@@ -101,20 +102,15 @@ describe("events page", () => {
 		expect(router.state.location.pathname).toBe("/events/new");
 	});
 
-	it("filters by status through the API", async () => {
+	it("should filter the loaded events when a status is chosen", async () => {
 		renderPage();
 		await screen.findByText("Community Tech Meetup");
-		api.list.mockImplementation(() => reply([book]));
+
 		fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
 
-		await waitFor(() =>
-			expect(screen.queryByText("Community Tech Meetup")).toBeNull(),
-		);
+		expect(screen.queryByText("Community Tech Meetup")).toBeNull();
 		expect(screen.getByText("Book club launch")).toBeTruthy();
-		expect(api.list).toHaveBeenLastCalledWith(
-			{ query: { status: "draft" } },
-			{ headers: { Authorization: "Bearer test-token" } },
-		);
+		expect(api.list).toHaveBeenCalledOnce();
 		expect(
 			screen
 				.getByRole("button", { name: "Drafts" })
@@ -135,13 +131,18 @@ describe("events page", () => {
 		["Upcoming", "No Upcoming Events"],
 		["Drafts", "No Draft Events"],
 		["Completed", "No Completed Events"],
-	])("says so when the %s filter is empty", async (filter, message) => {
-		renderPage();
-		await screen.findByText("Community Tech Meetup");
-		api.list.mockImplementation(() => reply([]));
-		fireEvent.click(screen.getByRole("button", { name: filter }));
-		expect(await screen.findByText(message)).toBeTruthy();
-	});
+	])(
+		"should show the empty message when the %s filter has no events",
+		async (filter, message) => {
+			api.list.mockImplementation(() => reply([]));
+			renderPage();
+			await screen.findByText(/No events yet/);
+
+			fireEvent.click(screen.getByRole("button", { name: filter }));
+
+			expect(screen.getByText(message)).toBeTruthy();
+		},
+	);
 
 	it("shows the server's message when the list cannot be loaded", async () => {
 		api.list.mockImplementation(() =>

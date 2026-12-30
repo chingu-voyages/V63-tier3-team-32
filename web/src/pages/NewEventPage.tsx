@@ -3,21 +3,32 @@ import { useNavigate } from "react-router";
 import { client } from "../api";
 import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import { SignInPrompt } from "../components/SignInPrompt";
-import { EventForm, type EventFormPayload } from "./EventForm";
+import type { EventFormPayload } from "./EventForm";
+import { EventForm } from "./EventForm";
 
-type ApiFailure = {
-	error?: { message?: string; fields?: Record<string, string> };
-};
+const UNEXPECTED_ERROR = "Something went wrong";
 
-async function failure(res: Response) {
-	const body = (await res.json().catch(() => ({}))) as ApiFailure;
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+async function readFailure(response: Response) {
+	const body: unknown = await response.json().catch(() => null);
+	const error = isRecord(body) && isRecord(body.error) ? body.error : {};
 	return {
-		message: body.error?.message ?? "Something went wrong",
-		fields: body.error?.fields ?? {},
+		message:
+			typeof error.message === "string" ? error.message : UNEXPECTED_ERROR,
+		fields: isRecord(error.fields)
+			? Object.fromEntries(
+					Object.entries(error.fields).filter(
+						(entry): entry is [string, string] => typeof entry[1] === "string",
+					),
+				)
+			: {},
 	};
 }
 
-function createBody(data: EventFormPayload) {
+function createBody(data: Readonly<EventFormPayload>) {
 	return {
 		name: data.name,
 		timezone: data.timezone,
@@ -41,93 +52,92 @@ function createBody(data: EventFormPayload) {
 	};
 }
 
+async function createEvent(data: Readonly<EventFormPayload>) {
+	return client.api.events.$post(
+		{ json: createBody(data) },
+		{ headers: await getOrganizerAuthHeaders() },
+	);
+}
+
 export function NewEventPage() {
 	const navigate = useNavigate();
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [formError, setFormError] = useState<string>();
-	const [saving, setSaving] = useState(false);
-	const [needsAuth, setNeedsAuth] = useState(false);
+	const [isSaving, setIsSaving] = useState(false);
+	const [isAuthRequired, setIsAuthRequired] = useState(false);
 
 	useEffect(() => {
-		let current = true;
+		let isCurrent = true;
 		getOrganizerAuthHeaders().then((headers) => {
-			if (current && !headers.Authorization) setNeedsAuth(true);
+			if (isCurrent && !headers.Authorization) setIsAuthRequired(true);
 		});
 		return () => {
-			current = false;
+			isCurrent = false;
 		};
 	}, []);
 
-	async function create(data: EventFormPayload) {
-		const res = await client.api.events.$post(
-			{ json: createBody(data) },
-			{ headers: await getOrganizerAuthHeaders() },
-		);
-		return res;
+	async function showFailure(response: Response) {
+		const failure = await readFailure(response);
+		setErrors(failure.fields);
+		setFormError(failure.message);
 	}
 
-	async function submit(data: EventFormPayload) {
-		setSaving(true);
+	async function handleSave(data: Readonly<EventFormPayload>) {
+		setIsSaving(true);
 		setFormError(undefined);
 		setErrors({});
 		try {
-			const res = await create(data);
-			if (isUnauthorized(res)) {
-				setNeedsAuth(true);
+			const response = await createEvent(data);
+			if (isUnauthorized(response)) {
+				setIsAuthRequired(true);
 				return;
 			}
-			if (!res.ok) {
-				const body = await failure(res);
-				setErrors(body.fields);
-				setFormError(body.message);
+			if (!response.ok) {
+				await showFailure(response);
 				return;
 			}
-			const created = (await res.json()) as { id: string };
+			const created = await response.json();
 			navigate(`/events/${created.id}`);
 		} finally {
-			setSaving(false);
+			setIsSaving(false);
 		}
 	}
 
-	async function publish(data: EventFormPayload) {
-		setSaving(true);
+	async function handlePublish(data: Readonly<EventFormPayload>) {
+		setIsSaving(true);
 		setFormError(undefined);
 		setErrors({});
 		try {
-			const createdRes = await create(data);
-			if (isUnauthorized(createdRes)) {
-				setNeedsAuth(true);
+			const createResponse = await createEvent(data);
+			if (isUnauthorized(createResponse)) {
+				setIsAuthRequired(true);
 				return;
 			}
-			if (!createdRes.ok) {
-				const body = await failure(createdRes);
-				setErrors(body.fields);
-				setFormError(body.message);
+			if (!createResponse.ok) {
+				await showFailure(createResponse);
 				return;
 			}
-			const created = (await createdRes.json()) as { id: string };
-			const res = await client.api.events[":id"].publish.$post(
-				{ param: { id: created.id }, json: createBody(data) },
+			const created = await createResponse.json();
+			const publishResponse = await client.api.events[":id"].publish.$post(
+				{ param: { id: created.id }, json: {} },
 				{ headers: await getOrganizerAuthHeaders() },
 			);
-			if (isUnauthorized(res)) {
-				setNeedsAuth(true);
+			if (isUnauthorized(publishResponse)) {
+				setIsAuthRequired(true);
 				return;
 			}
-			if (!res.ok) {
-				const body = await failure(res);
-				setErrors(body.fields);
-				setFormError(body.message);
+			if (!publishResponse.ok) {
+				await showFailure(publishResponse);
 				navigate(`/events/${created.id}/edit`);
 				return;
 			}
 			navigate(`/events/${created.id}`);
 		} finally {
-			setSaving(false);
+			setIsSaving(false);
 		}
 	}
 
-	if (needsAuth) {
+	if (isAuthRequired) {
 		return (
 			<section>
 				<h1>New event</h1>
@@ -140,9 +150,9 @@ export function NewEventPage() {
 		<section>
 			<h1>New event</h1>
 			<EventForm
-				onSubmit={submit}
-				onPublish={publish}
-				saving={saving}
+				onSubmit={handleSave}
+				onPublish={handlePublish}
+				saving={isSaving}
 				errors={errors}
 				formError={formError}
 				submitLabel="Save"

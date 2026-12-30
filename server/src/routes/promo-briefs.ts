@@ -16,25 +16,18 @@ export const promoBriefRoute = new Hono()
 			return apiError(c, 404, "not_found", "Event not found");
 		}
 
-		const { data: event, error: eventError } = await c.var.db
+		const { data: event, error } = await c.var.db
 			.from("events")
-			.select("id")
+			.select("id, promo_briefs(*)")
 			.eq("id", eventId.data)
 			.maybeSingle();
 
-		if (eventError) throw new Error(`Reading event: ${eventError.message}`);
-		if (!event) return apiError(c, 404, "not_found", "Event not found");
-
-		const { data, error } = await c.var.db
-			.from("promo_briefs")
-			.select("*")
-			.eq("event_id", eventId.data)
-			.maybeSingle();
-
 		if (error) throw new Error(`Reading promo brief: ${error.message}`);
-		if (!data) return apiError(c, 404, "not_found", "Promo brief not found");
-
-		return c.json(toPromoBrief(data), 200);
+		if (!event) return apiError(c, 404, "not_found", "Event not found");
+		if (!event.promo_briefs) {
+			return apiError(c, 404, "not_found", "Promo brief not found");
+		}
+		return c.json(toPromoBrief(event.promo_briefs), 200);
 	})
 
 	.put(

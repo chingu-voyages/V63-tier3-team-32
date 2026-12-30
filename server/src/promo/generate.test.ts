@@ -1,27 +1,39 @@
 import type { Database, Tables } from "@event-planner/db-types";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@supabase/supabase-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { ModelRequest, ModelResponse } from "../ai/client.js";
+import type { PromoDraftOutput } from "./schemas.js";
 import { DEFAULT_PROMO_PREFERENCES } from "./schemas.js";
 
 const { getModelResponse } = vi.hoisted(() => ({
-	getModelResponse: vi.fn(),
+	getModelResponse: vi.fn<(request: ModelRequest) => Promise<ModelResponse>>(),
 }));
 
 vi.mock("../ai/client.js", () => ({
 	getModelResponse,
 }));
 
-import { getModelResponse as mockedGetModelResponse } from "../ai/client.js";
+import { EventNotFoundError } from "../events/errors.js";
+import {
+	PromoAlreadySentError,
+	PromoDraftNotFoundError,
+} from "./email-promotion.js";
 import {
 	EventNotPublishedError,
-	generatePromoDraft,
 	generatePromoDraftForEvent,
-	PromoDetailsMissingError,
+	RevisionLimitReachedError,
+	revisePromoDraftForEvent,
 } from "./generate.js";
-import { getEventPromotionDetails } from "./mapping.js";
+import {
+	getEventPromotionDetails,
+	PromoDetailsMissingError,
+} from "./mapping.js";
 import {
 	buildRevisionUserPrompt,
 	buildUserPrompt,
+	formatEventTimes,
 	formatLocalDateTime,
 	PROMO_DRAFT_SYSTEM_PROMPT,
 	PROMO_REVISION_SYSTEM_PROMPT,
@@ -38,13 +50,13 @@ const VALID_DRAFT = {
 	emailSubject: `Join Spring Meetup on ${START.date}`,
 	emailBody: `Come to Community Hall on ${START.date} from ${START.time} to ${END.time}. Register at https://example.com/register.`,
 	socialCaption: `Spring Meetup ${END.date} ${START.time} ${END.time} at Community Hall. https://example.com/register`,
-};
+} as const satisfies PromoDraftOutput;
 
 const DRAFT_WITHOUT_LINK = {
 	emailSubject: `Join Spring Meetup on ${START.date}`,
 	emailBody: `Come to Community Hall on ${START.date} from ${START.time} to ${END.time}.`,
 	socialCaption: `Spring Meetup ${END.date} ${START.time} ${END.time} at Community Hall.`,
-};
+} as const satisfies PromoDraftOutput;
 
 const VALID_JSON = JSON.stringify(VALID_DRAFT);
 
@@ -88,245 +100,264 @@ function brief(
 	};
 }
 
-function mockDb(options: {
-	event: Tables<"events"> | null;
-	brief?: Tables<"promo_briefs"> | null;
-}): SupabaseClient<Database> {
-	const from = vi.fn((table: string) => {
-		const maybeSingle = vi
-			.fn()
-			.mockResolvedValue(
-				table === "events"
-					? { data: options.event, error: null }
-					: { data: options.brief ?? null, error: null },
-			);
-		return {
-			select: vi.fn().mockReturnValue({
-				eq: vi.fn().mockReturnValue({ maybeSingle }),
-			}),
-		};
-	});
-	return { from } as unknown as SupabaseClient<Database>;
+function promotion(
+	overrides: Partial<Tables<"email_promotion">> = {},
+): Tables<"email_promotion"> {
+	return {
+		id: "44444444-4444-4444-8444-444444444444",
+		event_id: "11111111-1111-1111-1111-111111111111",
+		promo_brief_id: null,
+		sent_date: null,
+		email_subject: VALID_DRAFT.emailSubject,
+		email_body: VALID_DRAFT.emailBody,
+		social_caption: VALID_DRAFT.socialCaption,
+		revision_instruction: null,
+		created_at: "2026-03-03T00:00:00+00:00",
+		updated_at: "2026-03-03T00:00:00+00:00",
+		...overrides,
+	};
 }
 
-function generationInput() {
-	return getEventPromotionDetails(event(), brief());
+type MockDatabaseRows = Readonly<{
+	event: Tables<"events"> | null;
+	brief?: Tables<"promo_briefs"> | null;
+	promotion?: Tables<"email_promotion"> | null;
+}>;
+
+const PromotionChangesSchema = z
+	.object({
+		event_id: z.string(),
+		promo_brief_id: z.string().nullable(),
+		sent_date: z.string().nullable(),
+		email_subject: z.string(),
+		email_body: z.string(),
+		social_caption: z.string(),
+		revision_instruction: z.string().nullable(),
+	})
+	.partial();
+
+// A real client with a stubbed fetch answers lookups with the given rows
+// and echoes saved promotions back.
+function mockDb(rows: MockDatabaseRows): SupabaseClient<Database> {
+	const fetchRows: typeof fetch = async (input, init) => {
+		const request = new Request(input, init);
+		if (new URL(request.url).pathname.endsWith("/email_promotion")) {
+			const changes = PromotionChangesSchema.parse(await request.json());
+			const unsaved = promotion({
+				email_subject: "",
+				email_body: "",
+				social_caption: "",
+			});
+			const saved = { ...(rows.promotion ?? unsaved), ...changes };
+			const isSingle = request.headers
+				.get("Accept")
+				?.includes("application/vnd.pgrst.object+json");
+			return Response.json(isSingle ? saved : [saved]);
+		}
+		if (!rows.event) return Response.json([]);
+		return Response.json([
+			{
+				...rows.event,
+				promo_briefs: rows.brief ?? null,
+				email_promotion: rows.promotion ? [rows.promotion] : [],
+			},
+		]);
+	};
+	return createClient<Database>("http://localhost", "test-key", {
+		global: { fetch: fetchRows },
+		auth: { persistSession: false, autoRefreshToken: false },
+	});
+}
+
+const PROMPT_EVENT = getEventPromotionDetails(event(), brief());
+const PROMPT_INPUT = {
+	event: PROMPT_EVENT,
+	times: formatEventTimes(PROMPT_EVENT),
+};
+
+const INCOMPLETE_EVENT = event({
+	starts_at: null,
+	ends_at: null,
+	registration_link: null,
+});
+
+const REVISION = {
+	eventId: event().id,
+	promotionId: promotion().id,
+	revisionInstruction: "Make it shorter",
+	revisionsRemaining: 3,
+} as const;
+
+function replyWith(modelOutput: string) {
+	getModelResponse.mockResolvedValueOnce({ modelOutput });
+}
+
+function lastUserInput() {
+	return getModelResponse.mock.lastCall?.[0].userInput;
+}
+
+function generate() {
+	const db = mockDb({ event: event(), brief: brief() });
+	return generatePromoDraftForEvent({ db, eventId: event().id });
+}
+
+function revise() {
+	const db = mockDb({ event: event(), brief: brief(), promotion: promotion() });
+	return revisePromoDraftForEvent({ db, ...REVISION });
 }
 
 afterEach(() => {
 	getModelResponse.mockReset();
 });
 
-describe("generatePromoDraft", () => {
-	it("calls getModelResponse with the built user prompt and promo system prompt", async () => {
-		const input = generationInput();
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: VALID_JSON,
-			incompleteDetails: null,
-		});
+describe("generatePromoDraftForEvent", () => {
+	it("should call the model with the promo prompts when generating a draft", async () => {
+		replyWith(VALID_JSON);
 
-		await generatePromoDraft(input);
+		await generate();
 
-		expect(mockedGetModelResponse).toHaveBeenCalledTimes(1);
-		expect(mockedGetModelResponse).toHaveBeenCalledWith({
-			userInput: buildUserPrompt(input),
+		expect(getModelResponse).toHaveBeenCalledExactlyOnceWith({
+			userInput: buildUserPrompt(PROMPT_INPUT),
 			systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
 		});
 	});
 
-	it("parses valid JSON into the three draft fields", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: VALID_JSON,
-			incompleteDetails: null,
-		});
+	it("should include the formatted promo date when generating a draft", async () => {
+		replyWith(VALID_JSON);
 
-		await expect(generatePromoDraft(generationInput())).resolves.toEqual(
-			VALID_DRAFT,
-		);
+		await generate();
+
+		expect(lastUserInput()).toContain("Promo date: Wednesday, 1 April 2026");
 	});
 
-	it("turns escaped newline sequences in draft fields into line breaks", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: JSON.stringify({
+	it("should store the three draft fields when the model output is valid JSON", async () => {
+		replyWith(VALID_JSON);
+
+		await expect(generate()).resolves.toMatchObject({
+			...VALID_DRAFT,
+			promoBriefId: brief().id,
+		});
+	});
+
+	it("should turn escaped newline sequences into line breaks when the draft contains them", async () => {
+		replyWith(
+			JSON.stringify({
 				...VALID_DRAFT,
 				emailBody: `${VALID_DRAFT.emailBody}\\n\\nSee you there.`,
 			}),
-			incompleteDetails: null,
-		});
+		);
 
-		await expect(generatePromoDraft(generationInput())).resolves.toMatchObject({
+		await expect(generate()).resolves.toMatchObject({
 			emailBody: `${VALID_DRAFT.emailBody}\n\nSee you there.`,
 		});
 	});
 
-	it("parses fenced JSON", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: `\`\`\`json\n${VALID_JSON}\n\`\`\``,
-			incompleteDetails: null,
-		});
+	it("should parse the draft when the JSON is fenced", async () => {
+		replyWith(`\`\`\`json\n${VALID_JSON}\n\`\`\``);
 
-		await expect(generatePromoDraft(generationInput())).resolves.toEqual(
-			VALID_DRAFT,
-		);
+		await expect(generate()).resolves.toMatchObject(VALID_DRAFT);
 	});
 
-	it("throws PromoGenerationError for invalid JSON", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: "not json",
-			incompleteDetails: null,
-		});
+	it("should throw PromoGenerationError when the JSON is invalid", async () => {
+		replyWith("not json");
 
-		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+		await expect(generate()).rejects.toMatchObject({
 			name: "PromoGenerationError",
 			reason: "invalid_json",
 		});
 	});
 
-	it("throws PromoGenerationError when keys are missing", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: JSON.stringify({ emailSubject: "Hi" }),
-			incompleteDetails: null,
-		});
+	it("should throw PromoGenerationError when keys are missing", async () => {
+		replyWith(JSON.stringify({ emailSubject: "Hi" }));
 
-		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+		await expect(generate()).rejects.toMatchObject({
 			name: "PromoGenerationError",
 			reason: "schema",
 		});
 	});
 
-	it("throws PromoGenerationError for empty strings", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: JSON.stringify({
+	it("should throw PromoGenerationError when a draft field is empty", async () => {
+		replyWith(
+			JSON.stringify({
 				emailSubject: "",
 				emailBody: "Body",
 				socialCaption: "Caption",
 			}),
-			incompleteDetails: null,
-		});
+		);
 
-		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+		await expect(generate()).rejects.toMatchObject({
 			name: "PromoGenerationError",
 			reason: "schema",
 		});
 	});
 
-	it("throws PromoGenerationError when the draft omits the registration link", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: JSON.stringify(DRAFT_WITHOUT_LINK),
-			incompleteDetails: null,
-		});
+	it("should throw PromoGenerationError when the draft omits the registration link", async () => {
+		replyWith(JSON.stringify(DRAFT_WITHOUT_LINK));
 
-		await expect(generatePromoDraft(generationInput())).rejects.toMatchObject({
+		await expect(generate()).rejects.toMatchObject({
 			name: "PromoGenerationError",
 			reason: "missing_details",
 		});
 	});
 
-	it("sends the revision prompt when revision args are present", async () => {
-		const input = generationInput();
-		const revision = {
-			draft: VALID_DRAFT,
-			revisionInstruction: "Make it shorter",
-		};
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: VALID_JSON,
-			incompleteDetails: null,
-		});
-
-		await generatePromoDraft(input, revision);
-
-		expect(mockedGetModelResponse).toHaveBeenCalledTimes(1);
-		expect(mockedGetModelResponse).toHaveBeenCalledWith({
-			userInput: buildRevisionUserPrompt(
-				input,
-				revision.draft,
-				revision.revisionInstruction,
-			),
-			systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
-		});
-		const userInput = getModelResponse.mock.calls[0]?.[0]?.userInput as string;
-		expect(userInput).toContain(revision.revisionInstruction);
-		expect(userInput).toContain(JSON.stringify(VALID_DRAFT));
-		expect(userInput).toContain("Community Hall");
-		expect(userInput).toContain("https://example.com/register");
-	});
-
-	it("still rejects a revision draft that omits required event details", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: JSON.stringify(DRAFT_WITHOUT_LINK),
-			incompleteDetails: null,
-		});
-
-		await expect(
-			generatePromoDraft(generationInput(), {
-				draft: VALID_DRAFT,
-				revisionInstruction: "Make it shorter",
+	it("should use the raw timestamps when the event times cannot be localized", async () => {
+		const unlocalized = event({ timezone: "Not/AZone" });
+		const db = mockDb({ event: unlocalized, brief: brief() });
+		replyWith(
+			JSON.stringify({
+				...VALID_DRAFT,
+				emailBody: `Community Hall ${unlocalized.starts_at} ${unlocalized.ends_at} https://example.com/register`,
 			}),
-		).rejects.toMatchObject({
-			name: "PromoGenerationError",
-			reason: "missing_details",
-		});
-	});
+		);
 
-	it("accepts a draft that includes location, link, and formatted date and time", async () => {
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: VALID_JSON,
-			incompleteDetails: null,
-		});
+		await generatePromoDraftForEvent({ db, eventId: unlocalized.id });
 
-		await expect(generatePromoDraft(generationInput())).resolves.toEqual(
-			VALID_DRAFT,
+		expect(lastUserInput()).toContain(
+			`Start timestamp: ${unlocalized.starts_at}`,
 		);
 	});
-});
 
-describe("generatePromoDraftForEvent", () => {
-	it("does not call the LLM for a draft", async () => {
-		const db = mockDb({
-			event: event({ status: "draft" }),
-			brief: brief(),
-		});
+	it("should throw EventNotFoundError when the event is missing", async () => {
+		const db = mockDb({ event: null });
 
 		await expect(
-			generatePromoDraftForEvent(db, event().id),
+			generatePromoDraftForEvent({ db, eventId: event().id }),
+		).rejects.toBeInstanceOf(EventNotFoundError);
+		expect(getModelResponse).not.toHaveBeenCalled();
+	});
+
+	it("should throw EventNotPublishedError when the event is a draft", async () => {
+		const db = mockDb({ event: event({ status: "draft" }) });
+
+		await expect(
+			generatePromoDraftForEvent({ db, eventId: event().id }),
 		).rejects.toBeInstanceOf(EventNotPublishedError);
 		expect(getModelResponse).not.toHaveBeenCalled();
 	});
 
-	it("does not call the LLM when startsAt, endsAt, or registrationLink is missing", async () => {
-		const db = mockDb({
-			event: event({
-				starts_at: null,
-				ends_at: null,
-				registration_link: null,
-			}),
-			brief: brief(),
-		});
+	it("should not call the model when startsAt, endsAt, or registrationLink is missing", async () => {
+		const db = mockDb({ event: INCOMPLETE_EVENT, brief: brief() });
 
 		await expect(
-			generatePromoDraftForEvent(db, event().id),
+			generatePromoDraftForEvent({ db, eventId: INCOMPLETE_EVENT.id }),
 		).rejects.toMatchObject({
 			name: "PromoDetailsMissingError",
 			missing: ["startsAt", "endsAt", "registrationLink"],
 		});
-		await expect(
-			generatePromoDraftForEvent(db, event().id),
-		).rejects.toBeInstanceOf(PromoDetailsMissingError);
 		expect(getModelResponse).not.toHaveBeenCalled();
 	});
 
-	it("uses default preferences when the brief is null", async () => {
+	it("should use default preferences when the brief is null", async () => {
 		const db = mockDb({ event: event(), brief: null });
-		getModelResponse.mockResolvedValueOnce({
-			modelOutput: VALID_JSON,
-			incompleteDetails: null,
+		replyWith(VALID_JSON);
+
+		const result = await generatePromoDraftForEvent({
+			db,
+			eventId: event().id,
 		});
 
-		const result = await generatePromoDraftForEvent(db, event().id);
-
-		expect(result).toEqual(VALID_DRAFT);
-		expect(getModelResponse).toHaveBeenCalledTimes(1);
-		const userInput = getModelResponse.mock.calls[0]?.[0]?.userInput as string;
+		expect(result).toMatchObject({ ...VALID_DRAFT, promoBriefId: null });
+		const userInput = lastUserInput();
 		expect(userInput).toContain(
 			`Audience: ${DEFAULT_PROMO_PREFERENCES.audience}`,
 		);
@@ -338,23 +369,100 @@ describe("generatePromoDraftForEvent", () => {
 			`Call to action: ${DEFAULT_PROMO_PREFERENCES.callToAction}`,
 		);
 	});
+});
 
-	it("does not call the LLM on revision when event details are missing", async () => {
+describe("revisePromoDraftForEvent", () => {
+	it("should throw EventNotFoundError when the event is missing", async () => {
+		const db = mockDb({ event: null });
+
+		await expect(
+			revisePromoDraftForEvent({ db, ...REVISION }),
+		).rejects.toBeInstanceOf(EventNotFoundError);
+	});
+
+	it("should throw EventNotPublishedError when the event is a draft", async () => {
+		const db = mockDb({ event: event({ status: "draft" }) });
+
+		await expect(
+			revisePromoDraftForEvent({ db, ...REVISION }),
+		).rejects.toBeInstanceOf(EventNotPublishedError);
+	});
+
+	it("should throw PromoDraftNotFoundError when the draft is missing", async () => {
+		const db = mockDb({ event: event(), promotion: null });
+
+		await expect(
+			revisePromoDraftForEvent({ db, ...REVISION, revisionsRemaining: 0 }),
+		).rejects.toBeInstanceOf(PromoDraftNotFoundError);
+	});
+
+	it("should throw PromoAlreadySentError when the draft was sent", async () => {
 		const db = mockDb({
-			event: event({
-				starts_at: null,
-				ends_at: null,
-				registration_link: null,
-			}),
-			brief: brief(),
+			event: event(),
+			promotion: promotion({ sent_date: "2026-03-04T00:00:00+00:00" }),
 		});
 
 		await expect(
-			generatePromoDraftForEvent(db, event().id, {
-				draft: VALID_DRAFT,
-				revisionInstruction: "Make it shorter",
-			}),
+			revisePromoDraftForEvent({ db, ...REVISION, revisionsRemaining: 0 }),
+		).rejects.toBeInstanceOf(PromoAlreadySentError);
+	});
+
+	it("should throw RevisionLimitReachedError when no revisions remain", async () => {
+		const db = mockDb({ event: event(), promotion: promotion() });
+
+		await expect(
+			revisePromoDraftForEvent({ db, ...REVISION, revisionsRemaining: 0 }),
+		).rejects.toBeInstanceOf(RevisionLimitReachedError);
+		expect(getModelResponse).not.toHaveBeenCalled();
+	});
+
+	it("should not call the model when event details are missing", async () => {
+		const db = mockDb({
+			event: INCOMPLETE_EVENT,
+			brief: brief(),
+			promotion: promotion(),
+		});
+
+		await expect(
+			revisePromoDraftForEvent({ db, ...REVISION }),
 		).rejects.toBeInstanceOf(PromoDetailsMissingError);
 		expect(getModelResponse).not.toHaveBeenCalled();
+	});
+
+	it("should send the stored draft to the model when the event is complete", async () => {
+		replyWith(VALID_JSON);
+
+		const result = await revise();
+
+		expect(result).toMatchObject({
+			...VALID_DRAFT,
+			id: REVISION.promotionId,
+			revisionInstruction: REVISION.revisionInstruction,
+		});
+		expect(getModelResponse).toHaveBeenCalledExactlyOnceWith({
+			userInput: buildRevisionUserPrompt({
+				...PROMPT_INPUT,
+				draft: VALID_DRAFT,
+				revisionInstruction: REVISION.revisionInstruction,
+			}),
+			systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
+		});
+	});
+
+	it("should include the formatted promo date when revising a draft", async () => {
+		replyWith(VALID_JSON);
+
+		await revise();
+
+		expect(lastUserInput()).toContain("Promo date: Wednesday, 1 April 2026");
+	});
+
+	it("should reject the revision when it omits required event details", async () => {
+		replyWith(JSON.stringify(DRAFT_WITHOUT_LINK));
+
+		await expect(revise()).rejects.toMatchObject({
+			name: "PromoGenerationError",
+			reason: "missing_details",
+		});
 	});
 });

@@ -47,14 +47,14 @@ isOneToOne: true
                   ]
                 },"email_promotion": {
                   Row: {
-                    "created_at": string,"date": string,"email_body": string,"email_subject": string,"event_id": string,"id": string,"promo_brief_id": string | null,"revision_instruction": string | null,"updated_at": string
+                    "created_at": string,"email_body": string,"email_subject": string,"event_id": string,"id": string,"promo_brief_id": string | null,"revision_instruction": string | null,"sent_date": string | null,"social_caption": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"date": string,"email_body": string,"email_subject": string,"event_id": string,"id"?: string,"promo_brief_id"?: string | null,"revision_instruction"?: string | null,"updated_at"?: string
+                    "created_at"?: string,"email_body": string,"email_subject": string,"event_id": string,"id"?: string,"promo_brief_id"?: string | null,"revision_instruction"?: string | null,"sent_date"?: string | null,"social_caption": string,"updated_at"?: string
                   }
                   Update: {
-                    "created_at"?: string,"date"?: string,"email_body"?: string,"email_subject"?: string,"event_id"?: string,"id"?: string,"promo_brief_id"?: string | null,"revision_instruction"?: string | null,"updated_at"?: string
+                    "created_at"?: string,"email_body"?: string,"email_subject"?: string,"event_id"?: string,"id"?: string,"promo_brief_id"?: string | null,"revision_instruction"?: string | null,"sent_date"?: string | null,"social_caption"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -133,14 +133,14 @@ isOneToOne: false
                   ]
                 },"promo_briefs": {
                   Row: {
-                    "audience": string,"call_to_action": string,"created_at": string,"date": string,"event_id": string,"id": string,"purpose": string,"tone": string,"updated_at": string
+                    "audience": Database["public"]['Enums']["audience"],"call_to_action": string,"created_at": string,"date": string,"event_id": string,"id": string,"purpose": string,"tone": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "audience": string,"call_to_action": string,"created_at"?: string,"date": string,"event_id": string,"id"?: string,"purpose": string,"tone": string,"updated_at"?: string
+                    "audience": Database["public"]['Enums']["audience"],"call_to_action": string,"created_at"?: string,"date": string,"event_id": string,"id"?: string,"purpose": string,"tone": string,"updated_at"?: string
                   }
                   Update: {
-                    "audience"?: string,"call_to_action"?: string,"created_at"?: string,"date"?: string,"event_id"?: string,"id"?: string,"purpose"?: string,"tone"?: string,"updated_at"?: string
+                    "audience"?: Database["public"]['Enums']["audience"],"call_to_action"?: string,"created_at"?: string,"date"?: string,"event_id"?: string,"id"?: string,"purpose"?: string,"tone"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -153,14 +153,14 @@ isOneToOne: true
                   ]
                 },"registrations": {
                   Row: {
-                    "checked_in_at": string | null,"created_at": string,"date": string,"email_id": string | null,"event_id": string,"id": string,"name": string,"registration_id": string,"segment": string | null,"source": Database["public"]['Enums']["registration_source"] | null,"updated_at": string
+                    "checked_in_at": string | null,"created_at": string,"date": string,"email_id": string | null,"event_id": string,"id": string,"name": string,"registration_id": string,"segment": Database["public"]['Enums']["audience"] | null,"source": Database["public"]['Enums']["registration_source"] | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "checked_in_at"?: string | null,"created_at"?: string,"date": string,"email_id"?: string | null,"event_id": string,"id"?: string,"name": string,"registration_id": string,"segment"?: string | null,"source"?: Database["public"]['Enums']["registration_source"] | null,"updated_at"?: string
+                    "checked_in_at"?: string | null,"created_at"?: string,"date": string,"email_id"?: string | null,"event_id": string,"id"?: string,"name": string,"registration_id": string,"segment"?: Database["public"]['Enums']["audience"] | null,"source"?: Database["public"]['Enums']["registration_source"] | null,"updated_at"?: string
                   }
                   Update: {
-                    "checked_in_at"?: string | null,"created_at"?: string,"date"?: string,"email_id"?: string | null,"event_id"?: string,"id"?: string,"name"?: string,"registration_id"?: string,"segment"?: string | null,"source"?: Database["public"]['Enums']["registration_source"] | null,"updated_at"?: string
+                    "checked_in_at"?: string | null,"created_at"?: string,"date"?: string,"email_id"?: string | null,"event_id"?: string,"id"?: string,"name"?: string,"registration_id"?: string,"segment"?: Database["public"]['Enums']["audience"] | null,"source"?: Database["public"]['Enums']["registration_source"] | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -180,7 +180,7 @@ isOneToOne: false
             [_ in never]: never
           }
           Enums: {
-            "ai_usage_type": "analysis"|"comparison"|"promo"|"revision","event_category": "educational"|"brand_promotion"|"tech"|"wellness_and_fitness"|"others","event_format": "online"|"in_person"|"hybrid","event_status": "draft"|"upcoming"|"completed","registration_source": "email"|"social"|"referral"|"other"
+            "ai_usage_type": "analysis"|"comparison"|"promo"|"revision","audience": "Working Professionals"|"Students & Academicians"|"Entrepreneurs & Business Leaders"|"Arts, Music & Entertainment Enthusiasts"|"Lifestyle & Hobby Enthusiasts"|"General Public & Communities","event_category": "educational"|"brand_promotion"|"tech"|"wellness_and_fitness"|"others","event_format": "online"|"in_person"|"hybrid","event_status": "draft"|"upcoming"|"completed","registration_source": "email"|"social"|"referral"|"other"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -296,7 +296,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "ai_usage_type": ["analysis", "comparison", "promo", "revision"],"event_category": ["educational", "brand_promotion", "tech", "wellness_and_fitness", "others"],"event_format": ["online", "in_person", "hybrid"],"event_status": ["draft", "upcoming", "completed"],"registration_source": ["email", "social", "referral", "other"]
+            "ai_usage_type": ["analysis", "comparison", "promo", "revision"],"audience": ["Working Professionals", "Students & Academicians", "Entrepreneurs & Business Leaders", "Arts, Music & Entertainment Enthusiasts", "Lifestyle & Hobby Enthusiasts", "General Public & Communities"],"event_category": ["educational", "brand_promotion", "tech", "wellness_and_fitness", "others"],"event_format": ["online", "in_person", "hybrid"],"event_status": ["draft", "upcoming", "completed"],"registration_source": ["email", "social", "referral", "other"]
           }
         }
 } as const

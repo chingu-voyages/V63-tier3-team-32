@@ -2,7 +2,7 @@ import { Constants } from "@event-planner/db-types";
 import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
 import { z } from "zod";
 
-const { registration_source } = Constants.public.Enums;
+const { audience, registration_source } = Constants.public.Enums;
 
 const noNullChar = (value: string) => !hasNullChar(value);
 
@@ -14,12 +14,7 @@ const fields = {
 		.refine(noNullChar, INVALID_CHARACTER)
 		.pipe(z.email()),
 	source: z.enum(registration_source),
-	segment: z
-		.string()
-		.trim()
-		.min(1)
-		.max(200)
-		.refine(noNullChar, INVALID_CHARACTER),
+	segment: z.enum(audience),
 };
 
 export const CreateRegistrationSchema = z.strictObject({

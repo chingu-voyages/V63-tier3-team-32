@@ -62,38 +62,8 @@ const fields = {
 // Only a completed event has revenue, so it is not part of create.
 const revenue = z.number().min(0).max(9_999_999_999.99).multipleOf(0.01);
 
-function addTimeAndVenueIssues(
-	event: {
-		startsAt?: string | null;
-		endsAt?: string | null;
-		timezone?: string;
-		location?: string | null;
-		format?: string;
-	},
-	ctx: z.RefinementCtx,
-	fallbackTimezone = "UTC",
-) {
-	const timezone = event.timezone ?? fallbackTimezone;
-	const comparable =
-		isTimeZone(timezone) &&
-		(event.startsAt == null || dateTime.safeParse(event.startsAt).success) &&
-		(event.endsAt == null || dateTime.safeParse(event.endsAt).success);
-	if (comparable && (event.startsAt || event.endsAt)) {
-		const times = timeErrors({
-			startsAt: event.startsAt,
-			endsAt: event.endsAt,
-			timezone,
-		});
-		for (const [path, message] of Object.entries(times)) {
-			ctx.addIssue({ code: "custom", path: [path], message });
-		}
-	}
-	if (event.location) {
-		const venue = venueError(event.format ?? "in_person", event.location);
-		if (venue) {
-			ctx.addIssue({ code: "custom", path: ["location"], message: venue });
-		}
-	}
+function isMissingOrValidDateTime(value: string | undefined) {
+	return value === undefined || dateTime.safeParse(value).success;
 }
 
 export const CreateEventSchema = z
@@ -110,10 +80,33 @@ export const CreateEventSchema = z
 		ticketPrice: fields.ticketPrice.default(0),
 		registrationLink: fields.registrationLink.optional(),
 	})
-	.superRefine((event, ctx) => {
+	.superRefine((event, context) => {
 		// This still runs when a field above has failed, and dates cannot be
 		// compared in an unknown timezone or from a malformed value.
-		addTimeAndVenueIssues(event, ctx);
+		const canCompareTimes =
+			isTimeZone(event.timezone) &&
+			isMissingOrValidDateTime(event.startsAt) &&
+			isMissingOrValidDateTime(event.endsAt);
+		if (canCompareTimes && (event.startsAt || event.endsAt)) {
+			const times = timeErrors({
+				startsAt: event.startsAt,
+				endsAt: event.endsAt,
+				timezone: event.timezone,
+			});
+			for (const [path, message] of Object.entries(times)) {
+				context.addIssue({ code: "custom", path: [path], message });
+			}
+		}
+		if (event.location) {
+			const venue = venueError(event.format, event.location);
+			if (venue) {
+				context.addIssue({
+					code: "custom",
+					path: ["location"],
+					message: venue,
+				});
+			}
+		}
 	});
 
 export const UpdateEventSchema = z
@@ -146,10 +139,7 @@ export const PublishEventSchema = z
 		ticketPrice: fields.ticketPrice,
 		registrationLink: fields.registrationLink,
 	})
-	.partial()
-	.superRefine((event, ctx) => {
-		addTimeAndVenueIssues(event, ctx);
-	});
+	.partial();
 
 export const CompleteEventSchema = z.strictObject({
 	revenue,

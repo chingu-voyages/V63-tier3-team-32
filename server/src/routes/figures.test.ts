@@ -1,23 +1,23 @@
+import type { Database, Tables } from "@event-planner/db-types";
+import { Constants } from "@event-planner/db-types";
 import { createClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import app from "../app.js";
+import type { EventFigures, SourceTurnout } from "../figures/schemas.js";
+import { EventFiguresSchema } from "../figures/schemas.js";
 
-type Turnout = { source: string; registrations: number; checkedIn: number };
-type Figures = {
-	registrations: number;
-	attendees: number;
-	attendanceRate: number | null;
-	performanceVsTarget: number | null;
-	totalRevenue: number | null;
-	turnoutBySource: Turnout[];
-	feedbackSummary: {
-		responseCount: number;
-		avgOverallRating: number | null;
-		wouldAttendAgainRate: number | null;
-	};
-};
+type FiguresResponse = EventFigures & Pick<Tables<"events">, "name" | "status">;
 
-const event = {
+const FiguresResponseSchema = EventFiguresSchema.extend({
+	name: z.string(),
+	status: z.enum(Constants.public.Enums.event_status),
+}) satisfies z.ZodType<FiguresResponse>;
+
+const CreatedEventSchema = z.object({ id: z.string() });
+const CreatedAttendeeSchema = z.object({ registrationId: z.string() });
+
+const EVENT = {
 	name: "Spring Meetup",
 	startsAt: "2099-01-15T18:00:00+00:00",
 	endsAt: "2099-01-15T20:00:00+00:00",
@@ -25,25 +25,43 @@ const event = {
 	targetAttendance: 10,
 	timezone: "Europe/London",
 	registrationLink: "https://example.com/register",
-};
+} as const;
 
-function client(key: string) {
-	return createClient(process.env.SUPABASE_URL as string, key, {
+let organizer: string;
+let otherOrganizer: string;
+
+function readEnv(name: string) {
+	const value = process.env[name];
+	if (value === undefined) throw new Error(`${name} is not set`);
+	return value;
+}
+
+function createSupabaseClient(key: string) {
+	return createClient<Database>(readEnv("SUPABASE_URL"), key, {
 		auth: { persistSession: false, autoRefreshToken: false },
 	});
 }
 
-const admin = () => client(process.env.SUPABASE_SECRET_KEY as string);
+function createAdminClient() {
+	return createSupabaseClient(readEnv("SUPABASE_SECRET_KEY"));
+}
 
 async function signInGuest() {
-	const { data, error } = await client(
-		process.env.SUPABASE_PUBLISHABLE_KEY as string,
+	const { data, error } = await createSupabaseClient(
+		readEnv("SUPABASE_PUBLISHABLE_KEY"),
 	).auth.signInAnonymously();
 	if (error || !data.session) throw new Error(`Sign-in failed: ${error}`);
 	return data.session.access_token;
 }
 
-function request(token: string, method: string, path: string, body?: unknown) {
+type RequestInput = Readonly<{
+	token: string;
+	method: "GET" | "POST" | "DELETE";
+	path: string;
+	body?: unknown;
+}>;
+
+function request({ token, method, path, body }: RequestInput) {
 	return app.request(path, {
 		method,
 		headers: {
@@ -54,228 +72,392 @@ function request(token: string, method: string, path: string, body?: unknown) {
 	});
 }
 
-async function createEvent(token: string, overrides = {}) {
-	const body = { ...event, ...overrides };
-	const res = await request(token, "POST", "/api/events", body);
-	expect(res.status).toBe(201);
-	const id = ((await res.json()) as { id: string }).id;
-	const published = await request(
+async function createEvent(token: string) {
+	const response = await request({
 		token,
-		"POST",
-		`/api/events/${id}/publish`,
-		body,
-	);
+		method: "POST",
+		path: "/api/events",
+		body: EVENT,
+	});
+	expect(response.status).toBe(201);
+	const { id } = CreatedEventSchema.parse(await response.json());
+	const published = await request({
+		token,
+		method: "POST",
+		path: `/api/events/${id}/publish`,
+		body: EVENT,
+	});
 	expect(published.status).toBe(200);
 	return id;
 }
 
-async function addAttendee(token: string, id: string, body: unknown) {
-	const res = await request(
-		token,
-		"POST",
-		`/api/events/${id}/registrations`,
+type AddAttendeeInput = Readonly<{
+	eventId: string;
+	body: unknown;
+}>;
+
+async function addAttendee({ eventId, body }: AddAttendeeInput) {
+	const response = await request({
+		token: organizer,
+		method: "POST",
+		path: `/api/events/${eventId}/registrations`,
 		body,
-	);
-	expect(res.status).toBe(201);
-	return ((await res.json()) as { registrationId: string }).registrationId;
+	});
+	expect(response.status).toBe(201);
+	return CreatedAttendeeSchema.parse(await response.json()).registrationId;
 }
 
-async function checkIn(token: string, id: string, code: string) {
-	const res = await request(
-		token,
-		"POST",
-		`/api/events/${id}/registrations/${code}/check-in`,
-	);
-	expect(res.status).toBe(200);
+type CheckInInput = Readonly<{
+	eventId: string;
+	registrationId: string;
+}>;
+
+async function checkIn({ eventId, registrationId }: CheckInInput) {
+	const response = await request({
+		token: organizer,
+		method: "POST",
+		path: `/api/events/${eventId}/registrations/${registrationId}/check-in`,
+	});
+	expect(response.status).toBe(200);
 }
 
-async function figures(token: string, id: string) {
-	const res = await request(token, "GET", `/api/events/${id}/figures`);
-	expect(res.status).toBe(200);
-	return (await res.json()) as Figures;
+async function readFigures(eventId: string): Promise<FiguresResponse> {
+	const response = await request({
+		token: organizer,
+		method: "GET",
+		path: `/api/events/${eventId}/figures`,
+	});
+	expect(response.status).toBe(200);
+	return FiguresResponseSchema.parse(await response.json());
 }
 
-const bySource = (f: Figures) =>
-	Object.fromEntries(
-		f.turnoutBySource.map((t) => [t.source, [t.registrations, t.checkedIn]]),
+function turnoutBySource(figures: EventFigures) {
+	return Object.fromEntries(
+		figures.turnoutBySource.map((turnout) => [
+			turnout.source,
+			[turnout.registrations, turnout.checkedIn],
+		]),
 	);
+}
 
-let organizer: string;
-let other: string;
+function turnoutBySegment(figures: EventFigures) {
+	return Object.fromEntries(
+		figures.turnoutBySegment.map((turnout) => [
+			turnout.segment,
+			[turnout.registrations, turnout.checkedIn],
+		]),
+	);
+}
+
+function sumTurnout(
+	turnout: ReadonlyArray<Pick<SourceTurnout, "registrations" | "checkedIn">>,
+	field: "registrations" | "checkedIn",
+) {
+	return turnout.reduce((total, row) => total + row[field], 0);
+}
 
 beforeAll(async () => {
-	[organizer, other] = await Promise.all([signInGuest(), signInGuest()]);
+	[organizer, otherOrganizer] = await Promise.all([
+		signInGuest(),
+		signInGuest(),
+	]);
 });
 
 describe("GET /api/events/:id/figures", () => {
-	it("needs a token", async () => {
-		const res = await app.request(
+	it("should return 401 when no token is sent", async () => {
+		const response = await app.request(
 			"/api/events/00000000-0000-0000-0000-000000000000/figures",
 		);
-		expect(res.status).toBe(401);
+
+		expect(response.status).toBe(401);
 	});
 
-	it("does not find an unknown event, a bad ID or another organizer's event", async () => {
-		const id = await createEvent(organizer);
-		for (const [token, path] of [
-			[organizer, "00000000-0000-0000-0000-000000000000"],
-			[organizer, "nope"],
-			[other, id],
-		] as const) {
-			const res = await request(token, "GET", `/api/events/${path}/figures`);
-			expect(res.status).toBe(404);
+	it("should return 404 when the event is unknown, the ID is invalid, or another organizer asks", async () => {
+		const eventId = await createEvent(organizer);
+		const attempts = [
+			{ token: organizer, eventId: "00000000-0000-0000-0000-000000000000" },
+			{ token: organizer, eventId: "nope" },
+			{ token: otherOrganizer, eventId },
+		];
+
+		for (const attempt of attempts) {
+			const response = await request({
+				token: attempt.token,
+				method: "GET",
+				path: `/api/events/${attempt.eventId}/figures`,
+			});
+			expect(response.status).toBe(404);
 		}
 	});
 
-	it("shows every source, including unknown, for an event with no attendees", async () => {
-		const f = await figures(organizer, await createEvent(organizer));
-		expect(f).toMatchObject({
+	it("should show every source and segment with zero counts when the event has no attendees", async () => {
+		const eventId = await createEvent(organizer);
+
+		const figures = await readFigures(eventId);
+
+		expect(figures).toMatchObject({
+			name: "Spring Meetup",
+			status: "upcoming",
 			registrations: 0,
 			attendees: 0,
 			attendanceRate: null,
 			performanceVsTarget: 0,
 			totalRevenue: null,
+			earlierRegistrations: 0,
 			feedbackSummary: {
 				responseCount: 0,
 				avgOverallRating: null,
 				wouldAttendAgainRate: null,
 			},
 		});
-		expect(f.turnoutBySource.map((t) => t.source)).toEqual([
+		expect(figures.turnoutBySource.map((turnout) => turnout.source)).toEqual([
 			"email",
 			"social",
 			"referral",
 			"other",
 			"unknown",
 		]);
-		expect(bySource(f)).toEqual({
+		expect(turnoutBySource(figures)).toEqual({
 			email: [0, 0],
 			social: [0, 0],
 			referral: [0, 0],
 			other: [0, 0],
 			unknown: [0, 0],
 		});
+		expect(figures.turnoutBySegment.map((turnout) => turnout.segment)).toEqual([
+			"Working Professionals",
+			"Students & Academicians",
+			"Entrepreneurs & Business Leaders",
+			"Arts, Music & Entertainment Enthusiasts",
+			"Lifestyle & Hobby Enthusiasts",
+			"General Public & Communities",
+			"unknown",
+		]);
+		expect(turnoutBySegment(figures)).toEqual({
+			"Working Professionals": [0, 0],
+			"Students & Academicians": [0, 0],
+			"Entrepreneurs & Business Leaders": [0, 0],
+			"Arts, Music & Entertainment Enthusiasts": [0, 0],
+			"Lifestyle & Hobby Enthusiasts": [0, 0],
+			"General Public & Communities": [0, 0],
+			unknown: [0, 0],
+		});
+		expect(figures.registrationsByDay).toHaveLength(15);
+		expect(figures.registrationsByDay[0]?.daysBeforeEvent).toBe(14);
+		expect(figures.registrationsByDay.at(-1)).toMatchObject({
+			daysBeforeEvent: 0,
+			registrations: 0,
+		});
+		expect(figures.registrationsByDayOfWeek).toEqual([
+			{ dayOfWeek: "Monday", registrations: 0 },
+			{ dayOfWeek: "Tuesday", registrations: 0 },
+			{ dayOfWeek: "Wednesday", registrations: 0 },
+			{ dayOfWeek: "Thursday", registrations: 0 },
+			{ dayOfWeek: "Friday", registrations: 0 },
+			{ dayOfWeek: "Saturday", registrations: 0 },
+			{ dayOfWeek: "Sunday", registrations: 0 },
+		]);
 	});
 
-	it("counts registrations and check-ins per source, and the totals match", async () => {
-		const id = await createEvent(organizer);
-		const a = await addAttendee(organizer, id, { name: "A", source: "email" });
-		await addAttendee(organizer, id, { name: "B", source: "email" });
-		const c = await addAttendee(organizer, id, { name: "C", source: "social" });
-		const d = await addAttendee(organizer, id, { name: "D" });
-		await addAttendee(organizer, id, { name: "E" });
-		await checkIn(organizer, id, a);
-		await checkIn(organizer, id, c);
-		await checkIn(organizer, id, d);
+	it("should count registrations and check-ins per segment when attendees are added", async () => {
+		const eventId = await createEvent(organizer);
+		const firstProfessional = await addAttendee({
+			eventId,
+			body: { name: "A", segment: "Working Professionals" },
+		});
+		await addAttendee({
+			eventId,
+			body: { name: "B", segment: "Working Professionals" },
+		});
+		const student = await addAttendee({
+			eventId,
+			body: { name: "C", segment: "Students & Academicians" },
+		});
+		const unknownSegment = await addAttendee({ eventId, body: { name: "D" } });
+		await checkIn({ eventId, registrationId: firstProfessional });
+		await checkIn({ eventId, registrationId: student });
+		await checkIn({ eventId, registrationId: unknownSegment });
 
-		const f = await figures(organizer, id);
-		expect(bySource(f)).toEqual({
+		const figures = await readFigures(eventId);
+
+		expect(turnoutBySegment(figures)).toMatchObject({
+			"Working Professionals": [2, 1],
+			"Students & Academicians": [1, 1],
+			unknown: [1, 1],
+		});
+		expect(sumTurnout(figures.turnoutBySegment, "registrations")).toBe(
+			figures.registrations,
+		);
+		expect(sumTurnout(figures.turnoutBySegment, "checkedIn")).toBe(
+			figures.attendees,
+		);
+	});
+
+	it("should count registrations and check-ins per source when attendees are added", async () => {
+		const eventId = await createEvent(organizer);
+		const emailAttendee = await addAttendee({
+			eventId,
+			body: { name: "A", source: "email" },
+		});
+		await addAttendee({ eventId, body: { name: "B", source: "email" } });
+		const socialAttendee = await addAttendee({
+			eventId,
+			body: { name: "C", source: "social" },
+		});
+		const unknownSource = await addAttendee({ eventId, body: { name: "D" } });
+		await addAttendee({ eventId, body: { name: "E" } });
+		await checkIn({ eventId, registrationId: emailAttendee });
+		await checkIn({ eventId, registrationId: socialAttendee });
+		await checkIn({ eventId, registrationId: unknownSource });
+
+		const figures = await readFigures(eventId);
+
+		expect(turnoutBySource(figures)).toEqual({
 			email: [2, 1],
 			social: [1, 1],
 			referral: [0, 0],
 			other: [0, 0],
 			unknown: [2, 1],
 		});
-		expect(f).toMatchObject({
+		expect(figures).toMatchObject({
 			registrations: 5,
 			attendees: 3,
 			attendanceRate: 0.6,
 			performanceVsTarget: 0.3,
 		});
-		const sum = (key: "registrations" | "checkedIn") =>
-			f.turnoutBySource.reduce((total, t) => total + t[key], 0);
-		expect(sum("registrations")).toBe(f.registrations);
-		expect(sum("checkedIn")).toBe(f.attendees);
-	});
-
-	it("follows an undone check-in", async () => {
-		const id = await createEvent(organizer);
-		const a = await addAttendee(organizer, id, { name: "A" });
-		await checkIn(organizer, id, a);
-		await request(
-			organizer,
-			"DELETE",
-			`/api/events/${id}/registrations/${a}/check-in`,
+		expect(sumTurnout(figures.turnoutBySource, "registrations")).toBe(
+			figures.registrations,
 		);
-		expect(await figures(organizer, id)).toMatchObject({ attendees: 0 });
+		expect(sumTurnout(figures.turnoutBySource, "checkedIn")).toBe(
+			figures.attendees,
+		);
+		expect(figures.registrationsByDayOfWeek).toHaveLength(7);
+		expect(
+			figures.registrationsByDayOfWeek.reduce(
+				(totalRegistrations, weekdayRegistrations) =>
+					totalRegistrations + weekdayRegistrations.registrations,
+				0,
+			),
+		).toBe(figures.registrations);
 	});
 
-	it("has no performance against a target of 0", async () => {
-		const id = await createEvent(organizer);
-		const zeroed = await admin()
+	it("should count registrations as earlier when they were made before the 15-day window", async () => {
+		const eventId = await createEvent(organizer);
+		await addAttendee({ eventId, body: { name: "A" } });
+		await addAttendee({ eventId, body: { name: "B" } });
+
+		const figures = await readFigures(eventId);
+
+		expect(figures.earlierRegistrations).toBe(2);
+		expect(figures.registrationsByDay).toHaveLength(15);
+	});
+
+	it("should drop the attendee count when a check-in is undone", async () => {
+		const eventId = await createEvent(organizer);
+		const registrationId = await addAttendee({ eventId, body: { name: "A" } });
+		await checkIn({ eventId, registrationId });
+
+		await request({
+			token: organizer,
+			method: "DELETE",
+			path: `/api/events/${eventId}/registrations/${registrationId}/check-in`,
+		});
+
+		expect(await readFigures(eventId)).toMatchObject({ attendees: 0 });
+	});
+
+	it("should return no performance when the target is 0", async () => {
+		const eventId = await createEvent(organizer);
+		const zeroed = await createAdminClient()
 			.from("events")
 			.update({ target_attendance: 0 })
-			.eq("id", id);
+			.eq("id", eventId);
 		expect(zeroed.error).toBeNull();
-		const a = await addAttendee(organizer, id, { name: "A" });
-		await checkIn(organizer, id, a);
-		expect(await figures(organizer, id)).toMatchObject({
+		const registrationId = await addAttendee({ eventId, body: { name: "A" } });
+		await checkIn({ eventId, registrationId });
+
+		expect(await readFigures(eventId)).toMatchObject({
 			attendees: 1,
 			performanceVsTarget: null,
 		});
 	});
 
-	it("includes the revenue once the event is completed", async () => {
-		const id = await createEvent(organizer);
-		const { error } = await admin()
+	it("should include the revenue when the event is completed", async () => {
+		const eventId = await createEvent(organizer);
+		const { error } = await createAdminClient()
 			.from("events")
 			.update({ status: "completed", revenue: 240 })
-			.eq("id", id);
+			.eq("id", eventId);
 		expect(error).toBeNull();
-		expect(await figures(organizer, id)).toMatchObject({ totalRevenue: 240 });
+
+		expect(await readFigures(eventId)).toMatchObject({
+			status: "completed",
+			totalRevenue: 240,
+		});
 	});
 
-	it("summarises feedback", async () => {
-		const id = await createEvent(organizer);
-		const a = await addAttendee(organizer, id, { name: "A" });
-		const b = await addAttendee(organizer, id, { name: "B" });
-		const { error } = await admin()
+	it("should summarise feedback when responses exist", async () => {
+		const eventId = await createEvent(organizer);
+		const firstAttendee = await addAttendee({ eventId, body: { name: "A" } });
+		const secondAttendee = await addAttendee({
+			eventId,
+			body: { name: "B" },
+		});
+		const { error } = await createAdminClient()
 			.from("event_feedback")
 			.insert([
 				{
-					event_id: id,
-					registration_id: a,
+					event_id: eventId,
+					registration_id: firstAttendee,
 					overall_rating: 5,
 					would_attend_again: true,
 				},
 				{
-					event_id: id,
-					registration_id: b,
+					event_id: eventId,
+					registration_id: secondAttendee,
 					overall_rating: 3,
 					would_attend_again: false,
 				},
 			]);
 		expect(error).toBeNull();
-		expect((await figures(organizer, id)).feedbackSummary).toEqual({
+
+		const figures = await readFigures(eventId);
+
+		expect(figures.feedbackSummary).toEqual({
 			responseCount: 2,
 			avgOverallRating: 4,
 			wouldAttendAgainRate: 0.5,
 		});
 	});
 
-	it("counts past the 1000-row limit of a single request", async () => {
-		const id = await createEvent(organizer);
-		const rows = Array.from({ length: 1005 }, (_, i) => ({
-			event_id: id,
-			registration_id: `R${String(i).padStart(5, "0")}`,
+	it("should count every registration when there are more than 1000", async () => {
+		const eventId = await createEvent(organizer);
+		const rows = Array.from({ length: 1005 }, (_, index) => ({
+			event_id: eventId,
+			registration_id: `R${String(index).padStart(5, "0")}`,
 			date: "2026-01-01",
-			name: `Person ${i}`,
-			source: i % 2 === 0 ? ("email" as const) : null,
-			checked_in_at: i < 1002 ? "2026-01-10T18:30:00+00:00" : null,
+			name: `Person ${index}`,
+			source: index % 2 === 0 ? ("email" as const) : null,
+			checked_in_at: index < 1002 ? "2026-01-10T18:30:00+00:00" : null,
 		}));
-		for (let i = 0; i < rows.length; i += 500) {
-			const { error } = await admin()
+		for (let start = 0; start < rows.length; start += 500) {
+			const { error } = await createAdminClient()
 				.from("registrations")
-				.insert(rows.slice(i, i + 500));
+				.insert(rows.slice(start, start + 500));
 			expect(error).toBeNull();
 		}
 
-		const f = await figures(organizer, id);
-		expect(f.registrations).toBe(1005);
-		expect(f.attendees).toBe(1002);
-		expect(bySource(f)).toMatchObject({
+		const figures = await readFigures(eventId);
+
+		expect(figures.registrations).toBe(1005);
+		expect(figures.attendees).toBe(1002);
+		expect(turnoutBySource(figures)).toMatchObject({
 			email: [503, 501],
 			unknown: [502, 501],
+		});
+		expect(figures.registrationsByDayOfWeek).toContainEqual({
+			dayOfWeek: "Thursday",
+			registrations: 1005,
 		});
 	});
 });

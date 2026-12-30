@@ -1,3 +1,8 @@
+import {
+	MIN_DURATION,
+	ONLINE_NEEDS_LINK,
+	START_IN_PAST,
+} from "@event-planner/event-rules";
 import { createClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
 import app from "../app.js";
@@ -756,6 +761,135 @@ describe("POST /api/events/:id/publish", () => {
 		const again = await createId(organizer, full);
 		expect((await publish(organizer, again)).status).toBe(200);
 		expect((await publish(organizer, again)).status).toBe(409);
+	});
+
+	const PAST_START = "2026-01-10T18:00:00+00:00";
+	const PAST_END = "2026-01-10T20:00:00+00:00";
+
+	async function createStartedDraft() {
+		const id = await createId(organizer, full);
+		const moved = await admin()
+			.from("events")
+			.update({ starts_at: PAST_START, ends_at: PAST_END })
+			.eq("id", id);
+		expect(moved.error).toBeNull();
+		return id;
+	}
+
+	async function expectDraft(id: string) {
+		const read = await get(organizer, `/${id}`);
+		expect(await read.json()).toMatchObject({ status: "draft" });
+	}
+
+	async function expectFieldError({
+		response,
+		field,
+		message,
+	}: Readonly<{ response: Response; field: string; message: string }>) {
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: { code: "validation_error", fields: { [field]: message } },
+		});
+	}
+
+	async function expectStartedConflict(response: Response) {
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			error: {
+				code: "conflict",
+				message: "This event has started and cannot be published",
+			},
+		});
+	}
+
+	it("should reject startsAt when the request sends a past start", async () => {
+		const id = await createId(organizer, full);
+
+		const response = await publish(organizer, id, { startsAt: PAST_START });
+
+		await expectFieldError({
+			response,
+			field: "startsAt",
+			message: START_IN_PAST,
+		});
+		await expectDraft(id);
+	});
+
+	it("should return a conflict when the stored draft has started", async () => {
+		const id = await createStartedDraft();
+
+		const response = await publish(organizer, id);
+
+		await expectStartedConflict(response);
+		await expectDraft(id);
+	});
+
+	it("should return a conflict when a started draft is sent a future start", async () => {
+		const id = await createStartedDraft();
+
+		const response = await publish(organizer, id, {
+			startsAt: full.startsAt,
+			endsAt: full.endsAt,
+		});
+
+		await expectStartedConflict(response);
+		await expectDraft(id);
+	});
+
+	it("should reject startsAt when a started draft is sent a past start", async () => {
+		const id = await createStartedDraft();
+
+		const response = await publish(organizer, id, { startsAt: PAST_START });
+
+		await expectFieldError({
+			response,
+			field: "startsAt",
+			message: START_IN_PAST,
+		});
+		await expectDraft(id);
+	});
+
+	it("should reject endsAt when it is too close to the stored start", async () => {
+		const id = await createId(organizer, full);
+
+		const response = await publish(organizer, id, {
+			endsAt: "2099-01-15T18:45:00+00:00",
+		});
+
+		await expectFieldError({
+			response,
+			field: "endsAt",
+			message: MIN_DURATION,
+		});
+		await expectDraft(id);
+	});
+
+	it("should reject location when an online event has no meeting link", async () => {
+		const id = await createId(organizer, full);
+
+		const response = await publish(organizer, id, {
+			format: "online",
+			location: "Community Hall",
+		});
+
+		await expectFieldError({
+			response,
+			field: "location",
+			message: ONLINE_NEEDS_LINK,
+		});
+		await expectDraft(id);
+	});
+
+	it("should return a conflict when a published event is sent a past start", async () => {
+		const id = await createId(organizer, full);
+		expect((await publish(organizer, id)).status).toBe(200);
+
+		const response = await publish(organizer, id, { startsAt: PAST_START });
+
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({
+			error: { code: "conflict", message: "The event is already published" },
+		});
 	});
 
 	it("does not find another Organizer's event", async () => {

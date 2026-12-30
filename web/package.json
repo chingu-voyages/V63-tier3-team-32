@@ -7,7 +7,7 @@
 		"dev": "vite",
 		"build": "tsc --noEmit && vite build",
 		"typecheck": "tsc --noEmit",
-		"test": "VITE_HCAPTCHA_SITE_KEY=10000000-ffff-ffff-ffff-000000000001 vitest run"
+		"test": "vitest run"
 	},
 	"dependencies": {
 		"@event-planner/db-types": "workspace:*",
@@ -18,7 +18,8 @@
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"react-markdown": "^10.1.0",
-		"react-router": "^8.5.3"
+		"react-router": "^8.5.3",
+		"recharts": "^3.11.3"
 	},
 	"devDependencies": {
 		"@tailwindcss/vite": "^4.3.5",

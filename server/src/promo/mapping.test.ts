@@ -1,9 +1,6 @@
 import type { Tables } from "@event-planner/db-types";
 import { describe, expect, it } from "vitest";
-import {
-	getEventPromotionDetails,
-	verifyDraftGenerationInputDetails,
-} from "./mapping.js";
+import { getEventPromotionDetails } from "./mapping.js";
 import {
 	DEFAULT_PROMO_PREFERENCES,
 	PromoDraftOutputSchema,
@@ -49,37 +46,6 @@ function brief(
 	};
 }
 
-describe("verifyDraftGenerationInputDetails", () => {
-	it("accepts a complete event", () => {
-		expect(verifyDraftGenerationInputDetails(event())).toEqual({ ok: true });
-	});
-
-	it("lists every missing gate field", () => {
-		expect(
-			verifyDraftGenerationInputDetails(
-				event({
-					starts_at: null,
-					ends_at: "",
-					registration_link: "   ",
-				}),
-			),
-		).toEqual({
-			ok: false,
-			missing: ["startsAt", "endsAt", "registrationLink"],
-		});
-	});
-
-	it("does not invent missing event details", () => {
-		const result = verifyDraftGenerationInputDetails(
-			event({ registration_link: null }),
-		);
-		expect(result).toEqual({
-			ok: false,
-			missing: ["registrationLink"],
-		});
-	});
-});
-
 describe("getEventPromotionDetails", () => {
 	it("maps a brief and event details", () => {
 		expect(getEventPromotionDetails(event(), brief())).toEqual({
@@ -116,6 +82,21 @@ describe("getEventPromotionDetails", () => {
 		expect(() =>
 			getEventPromotionDetails(event({ starts_at: null }), null),
 		).toThrow(/startsAt/);
+	});
+
+	it("should list every missing field when required event details are blank", () => {
+		const incomplete = event({
+			starts_at: null,
+			ends_at: "",
+			registration_link: "   ",
+		});
+
+		expect(() => getEventPromotionDetails(incomplete, null)).toThrow(
+			expect.objectContaining({
+				name: "PromoDetailsMissingError",
+				missing: ["startsAt", "endsAt", "registrationLink"],
+			}),
+		);
 	});
 });
 

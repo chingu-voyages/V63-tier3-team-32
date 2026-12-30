@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { EventRecord, PromoDraft, RevisionRequest } from "./types";
 
 const getEvent = vi.hoisted(() => vi.fn());
+const getPromotions = vi.hoisted(() => vi.fn());
 const postPromotion = vi.hoisted(() => vi.fn());
+const postRevision = vi.hoisted(() => vi.fn());
+const postSend = vi.hoisted(() => vi.fn());
 
 vi.mock("../api", () => ({
 	client: {
@@ -12,7 +16,12 @@ vi.mock("../api", () => ({
 				},
 				":eventId": {
 					promotions: {
+						$get: getPromotions,
 						$post: postPromotion,
+						":promotionId": {
+							revisions: { $post: postRevision },
+							send: { $post: postSend },
+						},
 					},
 				},
 			},
@@ -32,8 +41,10 @@ vi.mock("../supabase", () => ({
 
 import {
 	fetchEventInformation,
+	fetchPromotions,
 	generatePromotion,
 	revisePromotion,
+	sendPromotion,
 	toEventInformation,
 } from "./api";
 
@@ -45,9 +56,11 @@ function jsonResponse(body: unknown, status = 200) {
 	};
 }
 
-/** Same shape as GET /api/events/:id (toEvent), including unused extra fields. */
-const eventResponseBody = {
-	id: "16fd2706-8baf-433b-82eb-8c7fada847da",
+const EVENT_ID = "16fd2706-8baf-433b-82eb-8c7fada847da";
+const PROMOTION_ID = "44444444-4444-4444-8444-444444444444";
+
+const EVENT_RESPONSE_BODY = {
+	id: EVENT_ID,
 	name: "Spring Meetup",
 	startsAt: "2099-01-15T18:30:00+00:00",
 	endsAt: "2099-01-15T20:30:00+00:00",
@@ -63,13 +76,39 @@ const eventResponseBody = {
 	revenue: null,
 	createdAt: "2026-01-01T00:00:00+00:00",
 	updatedAt: "2026-01-01T00:00:00+00:00",
-};
+} as const satisfies EventRecord;
 
-const authHeaders = { headers: { Authorization: "Bearer test-token" } };
+const DRAFT = {
+	id: PROMOTION_ID,
+	eventId: EVENT_ID,
+	promoBriefId: null,
+	sentDate: null,
+	emailSubject: "Join Spring Meetup",
+	emailBody: "Come to Community Hall.",
+	socialCaption: "See you there",
+	revisionInstruction: null,
+	createdAt: "2026-12-28T00:00:00+00:00",
+	updatedAt: "2026-12-28T00:00:00+00:00",
+} as const satisfies PromoDraft;
+
+const REVISION = {
+	revisionInstruction: "Make it shorter and friendlier",
+	revisionsRemaining: 3,
+} as const satisfies RevisionRequest;
+
+const TARGET = { eventId: EVENT_ID, promotionId: PROMOTION_ID } as const;
+
+const AUTH_HEADERS = {
+	headers: { Authorization: "Bearer test-token" },
+} as const;
+
+beforeEach(() => {
+	vi.resetAllMocks();
+});
 
 describe("toEventInformation", () => {
-	it("formats startsAt into date and time in the event timezone", () => {
-		expect(toEventInformation(eventResponseBody)).toEqual({
+	it("should format the date and time in the event timezone when startsAt is set", () => {
+		expect(toEventInformation(EVENT_RESPONSE_BODY)).toEqual({
 			name: "Spring Meetup",
 			date: "Thursday, 15 January 2099",
 			time: "18:30",
@@ -81,65 +120,50 @@ describe("toEventInformation", () => {
 		});
 	});
 
-	it("shifts time when the event timezone is not UTC", () => {
+	it("should shift the time when the event timezone is not UTC", () => {
 		const eventInformation = toEventInformation({
-			...eventResponseBody,
+			...EVENT_RESPONSE_BODY,
 			timezone: "America/New_York",
 		});
+
 		expect(eventInformation.time).toBe("13:30");
 		expect(eventInformation.endTime).toBe("15:30");
 	});
 
-	it("does not invent date or time when startsAt is missing", () => {
-		expect(
-			toEventInformation({ ...eventResponseBody, startsAt: null }).date,
-		).toBe("—");
-		expect(
-			toEventInformation({ ...eventResponseBody, startsAt: null }).time,
-		).toBe("—");
+	it("should show a placeholder date and time when startsAt is missing", () => {
+		const eventInformation = toEventInformation({
+			...EVENT_RESPONSE_BODY,
+			startsAt: null,
+		});
+
+		expect(eventInformation.date).toBe("—");
+		expect(eventInformation.time).toBe("—");
 	});
 });
 
 describe("fetchEventInformation", () => {
-	beforeEach(() => {
-		getEvent.mockReset();
-	});
+	it("should map the event onto EventInformation when the request succeeds", async () => {
+		getEvent.mockResolvedValue(jsonResponse(EVENT_RESPONSE_BODY));
 
-	it("maps a GET /api/events/:id body onto EventInformation", async () => {
-		getEvent.mockResolvedValue(jsonResponse(eventResponseBody));
-
-		await expect(
-			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({
+		await expect(fetchEventInformation(EVENT_ID)).resolves.toEqual({
 			status: "loaded",
-			eventInformation: {
-				name: "Spring Meetup",
-				date: "Thursday, 15 January 2099",
-				time: "18:30",
-				startsAt: "2099-01-15T18:30:00+00:00",
-				endsAt: "2099-01-15T20:30:00+00:00",
-				endTime: "20:30",
-				location: "Community Hall",
-				registrationLink: "https://example.com/register",
-			},
+			eventInformation: toEventInformation(EVENT_RESPONSE_BODY),
 		});
 		expect(getEvent).toHaveBeenCalledWith(
-			{ param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" } },
-			authHeaders,
+			{ param: { id: EVENT_ID } },
+			AUTH_HEADERS,
 		);
 	});
 
-	it("accepts a timestamptz value returned as UTC Z", async () => {
+	it("should accept the timestamp when it is returned as UTC Z", async () => {
 		getEvent.mockResolvedValue(
 			jsonResponse({
-				...eventResponseBody,
+				...EVENT_RESPONSE_BODY,
 				startsAt: "2099-01-15T18:30:00.000Z",
 			}),
 		);
 
-		await expect(
-			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toMatchObject({
+		await expect(fetchEventInformation(EVENT_ID)).resolves.toMatchObject({
 			status: "loaded",
 			eventInformation: {
 				date: "Thursday, 15 January 2099",
@@ -148,53 +172,77 @@ describe("fetchEventInformation", () => {
 		});
 	});
 
-	it("returns not_found when the event is missing", async () => {
+	it("should return not_found when the event is missing", async () => {
 		getEvent.mockResolvedValue(
 			jsonResponse({ error: { code: "not_found" } }, 404),
 		);
 
-		await expect(
-			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({ status: "not_found" });
+		await expect(fetchEventInformation(EVENT_ID)).resolves.toEqual({
+			status: "not_found",
+		});
 	});
 
-	it("returns unauthorized when the event request is 401", async () => {
+	it("should return unauthorized when the event request is 401", async () => {
 		getEvent.mockResolvedValue(
 			jsonResponse({ error: { message: "Sign in required" } }, 401),
 		);
 
-		await expect(
-			fetchEventInformation("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({ status: "unauthorized" });
+		await expect(fetchEventInformation(EVENT_ID)).resolves.toEqual({
+			status: "unauthorized",
+		});
+	});
+});
+
+describe("fetchPromotions", () => {
+	it("should return the promotions when the request succeeds", async () => {
+		getPromotions.mockResolvedValue(jsonResponse([DRAFT]));
+
+		await expect(fetchPromotions(EVENT_ID)).resolves.toEqual({
+			status: "loaded",
+			promotions: [DRAFT],
+		});
+		expect(getPromotions).toHaveBeenCalledWith(
+			{ param: { eventId: EVENT_ID } },
+			AUTH_HEADERS,
+		);
+	});
+
+	it("should return unauthorized when the request is 401", async () => {
+		getPromotions.mockResolvedValue(jsonResponse({}, 401));
+
+		await expect(fetchPromotions(EVENT_ID)).resolves.toEqual({
+			status: "unauthorized",
+		});
+	});
+
+	it("should return a fallback error when the error body is unreadable", async () => {
+		getPromotions.mockResolvedValue({
+			status: 500,
+			json: () => Promise.reject(new Error("Not JSON")),
+		});
+
+		await expect(fetchPromotions(EVENT_ID)).resolves.toEqual({
+			status: "error",
+			message: "Could not load the promotions.",
+		});
 	});
 });
 
 describe("generatePromotion", () => {
-	beforeEach(() => {
-		postPromotion.mockReset();
-	});
+	it("should return the generated draft when the request succeeds", async () => {
+		postPromotion.mockResolvedValue(jsonResponse(DRAFT));
 
-	it("returns the three draft fields", async () => {
-		const draft = {
-			emailSubject: "Join Spring Meetup",
-			emailBody: "Come to Community Hall.",
-			socialCaption: "See you there",
-		};
-		postPromotion.mockResolvedValue(jsonResponse(draft));
-
-		await expect(
-			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({ status: "generated", draft });
+		await expect(generatePromotion(EVENT_ID)).resolves.toEqual({
+			status: "generated",
+			draft: DRAFT,
+		});
 		expect(postPromotion).toHaveBeenCalledWith(
-			{
-				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-				json: {},
-			},
-			authHeaders,
+			{ param: { eventId: EVENT_ID }, json: {} },
+			AUTH_HEADERS,
 		);
 	});
 
-	it("maps a 409 to missing event details", async () => {
+	it("should return missing event details when the response is 409", async () => {
 		postPromotion.mockResolvedValue(
 			jsonResponse(
 				{
@@ -208,21 +256,19 @@ describe("generatePromotion", () => {
 			),
 		);
 
-		await expect(
-			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({
+		await expect(generatePromotion(EVENT_ID)).resolves.toEqual({
 			status: "missing",
 			message: "Add the missing event details before generating",
 			fields: { registrationLink: "Field is required." },
 		});
 	});
 
-	it("maps a 502 to a retryable error", async () => {
+	it("should return a retryable error when the response is 502", async () => {
 		postPromotion.mockResolvedValue(
 			jsonResponse(
 				{
 					error: {
-						code: "draft_generation_failed",
+						code: "draft_could_not_be_created",
 						message: "Model output is not valid JSON",
 					},
 				},
@@ -230,9 +276,7 @@ describe("generatePromotion", () => {
 			),
 		);
 
-		await expect(
-			generatePromotion("16fd2706-8baf-433b-82eb-8c7fada847da"),
-		).resolves.toEqual({
+		await expect(generatePromotion(EVENT_ID)).resolves.toEqual({
 			status: "error",
 			message: "Model output is not valid JSON",
 		});
@@ -240,67 +284,83 @@ describe("generatePromotion", () => {
 });
 
 describe("revisePromotion", () => {
-	beforeEach(() => {
-		postPromotion.mockReset();
-	});
-
-	it("POSTs the revision body and returns the three draft fields", async () => {
-		const draft = {
-			emailSubject: "Join Spring Meetup",
-			emailBody: "Come to Community Hall.",
-			socialCaption: "See you there",
-		};
-		const revised = {
-			emailSubject: "Spring Meetup this week",
-			emailBody: "Drop by Community Hall.",
-			socialCaption: "See you soon",
-		};
-		postPromotion.mockResolvedValue(jsonResponse(revised));
-
-		const revisionRequest = {
-			draft,
-			revisionInstruction: "Make it shorter and friendlier",
-			revisionsRemaining: 3 as const,
-		};
+	it("should post to the promotion's revisions route when revising", async () => {
+		const revised = { ...DRAFT, emailSubject: "Spring Meetup this week" };
+		postRevision.mockResolvedValue(jsonResponse(revised));
 
 		await expect(
-			revisePromotion("16fd2706-8baf-433b-82eb-8c7fada847da", revisionRequest),
+			revisePromotion({ ...TARGET, revision: REVISION }),
 		).resolves.toEqual({ status: "revised", draft: revised });
-		expect(postPromotion).toHaveBeenCalledWith(
-			{
-				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-				json: revisionRequest,
-			},
-			authHeaders,
+		expect(postRevision).toHaveBeenCalledWith(
+			{ param: TARGET, json: REVISION },
+			AUTH_HEADERS,
 		);
 	});
 
-	it("maps a 405 revision limit to not_allowed", async () => {
-		postPromotion.mockResolvedValue(
+	it("should return not_allowed when the revision limit is reached", async () => {
+		postRevision.mockResolvedValue(
 			jsonResponse(
-				{
-					error: {
-						code: "not_allowed",
-						message: "Revision limit reached.",
-					},
-				},
+				{ error: { code: "not_allowed", message: "Revision limit reached." } },
 				405,
 			),
 		);
 
 		await expect(
-			revisePromotion("16fd2706-8baf-433b-82eb-8c7fada847da", {
-				draft: {
-					emailSubject: "Join Spring Meetup",
-					emailBody: "Come to Community Hall.",
-					socialCaption: "See you there",
-				},
-				revisionInstruction: "Shorter",
-				revisionsRemaining: 0,
+			revisePromotion({
+				...TARGET,
+				revision: { ...REVISION, revisionsRemaining: 0 },
 			}),
 		).resolves.toEqual({
 			status: "not_allowed",
 			message: "Revision limit reached.",
+		});
+	});
+
+	it("should return conflict when the response is 409", async () => {
+		postRevision.mockResolvedValue(
+			jsonResponse(
+				{ error: { code: "conflict", message: "Already sent." } },
+				409,
+			),
+		);
+
+		await expect(
+			revisePromotion({ ...TARGET, revision: REVISION }),
+		).resolves.toEqual({ status: "conflict", message: "Already sent." });
+	});
+});
+
+describe("sendPromotion", () => {
+	it("should return the sent promotion when the request succeeds", async () => {
+		const promotion = { ...DRAFT, sentDate: "2026-12-28T12:00:00.000Z" };
+		postSend.mockResolvedValue(jsonResponse(promotion));
+
+		await expect(sendPromotion(TARGET)).resolves.toEqual({
+			status: "sent",
+			promotion,
+		});
+		expect(postSend).toHaveBeenCalledWith(
+			{ param: TARGET, json: {} },
+			AUTH_HEADERS,
+		);
+	});
+
+	it("should return conflict when the response is 409", async () => {
+		postSend.mockResolvedValue(
+			jsonResponse(
+				{
+					error: {
+						code: "conflict",
+						message: "This promotion has already been marked sent",
+					},
+				},
+				409,
+			),
+		);
+
+		await expect(sendPromotion(TARGET)).resolves.toEqual({
+			status: "conflict",
+			message: "This promotion has already been marked sent",
 		});
 	});
 });

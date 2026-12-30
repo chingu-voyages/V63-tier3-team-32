@@ -156,11 +156,11 @@ describe("GET/PUT /api/events/:eventId/promo-brief", () => {
 		});
 	});
 
-	it("saves custom audience, purpose, and tone", async () => {
+	it("should save the brief when the audience is listed and purpose and tone are custom", async () => {
 		const id = await createEvent(organizer);
 		const custom = {
 			...brief,
-			audience: "Local volunteers",
+			audience: "Working Professionals",
 			purpose: "Recruit door staff",
 			tone: "Urgent but kind",
 		};
@@ -178,6 +178,18 @@ describe("GET/PUT /api/events/:eventId/promo-brief", () => {
 			audience: custom.audience,
 			purpose: custom.purpose,
 			tone: custom.tone,
+		});
+	});
+
+	it("should return 400 when the audience is not in the list", async () => {
+		const id = await createEvent(organizer);
+		const res = await request(organizer, "PUT", promoPath(id), {
+			...brief,
+			audience: "Local volunteers",
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: { code: "validation_error" },
 		});
 	});
 

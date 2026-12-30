@@ -17,7 +17,9 @@ vi.mock("./supabase", () => ({
 	getSupabaseClient: () => ({
 		auth: {
 			getSession: auth.getSession,
-			getUser: async () => ({ data: { user: null } }),
+			onAuthStateChange: () => ({
+				data: { subscription: { unsubscribe: () => {} } },
+			}),
 			signInAnonymously: () =>
 				Promise.resolve({ data: { session: null }, error: null }),
 		},
@@ -44,10 +46,13 @@ vi.mock("./promo/api", () => ({
 			},
 		}),
 	fetchPreferences: () => Promise.resolve({ status: "none" }),
+	fetchPromotions: () => Promise.resolve({ status: "loaded", promotions: [] }),
 	generatePromotion: () =>
 		Promise.resolve({
 			status: "generated",
 			draft: {
+				id: "44444444-4444-4444-4444-444444444444",
+				sentDate: null,
 				emailSubject: "Join",
 				emailBody: "Come",
 				socialCaption: "See you",

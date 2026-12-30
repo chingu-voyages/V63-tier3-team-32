@@ -1,5 +1,8 @@
+import { Constants } from "@event-planner/db-types";
 import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
 import { z } from "zod";
+
+export const PROMO_AUDIENCES = Constants.public.Enums.audience;
 
 export const PROMO_TONES = [
 	"Friendly & Energetic",
@@ -9,15 +12,6 @@ export const PROMO_TONES = [
 ] as const;
 
 export const ToneEnum = z.enum(PROMO_TONES);
-
-export const PROMO_AUDIENCES = [
-	"Working Professionals",
-	"Students & Academicians",
-	"Entrepreneurs & Business Leaders",
-	"Arts, Music & Entertainment Enthusiasts",
-	"Lifestyle & Hobby Enthusiasts",
-	"General Public & Communities",
-] as const;
 
 export const AudienceEnum = z.enum(PROMO_AUDIENCES);
 
@@ -36,7 +30,7 @@ const requiredText = (max: number) =>
 
 export const CreatePromoBriefSchema = z.strictObject({
 	promoDate: z.iso.date(),
-	audience: requiredText(200).default("General Public & Communities"),
+	audience: AudienceEnum.default("General Public & Communities"),
 	purpose: requiredText(2000).default("Upcoming Event Announcement"),
 	tone: requiredText(200).default("Friendly & Energetic"),
 	callToAction: requiredText(200),
@@ -59,7 +53,6 @@ export const PromoDraftOutputSchema = z.object({
 export type PromoDraftOutput = z.infer<typeof PromoDraftOutputSchema>;
 
 export const RevisePromoDraftRequestSchema = z.strictObject({
-	draft: PromoDraftOutputSchema,
 	revisionInstruction: requiredText(500),
 	revisionsRemaining: z.union([
 		z.literal(0),
@@ -73,20 +66,11 @@ export type RevisePromoDraftRequest = z.infer<
 	typeof RevisePromoDraftRequestSchema
 >;
 
-/** Empty body for initial draft generation on POST /promotions. */
+/** Empty body for POST /promotions. */
 export const GeneratePromoDraftRequestSchema = z.strictObject({});
 
-/**
- * POST /api/events/:eventId/promotions accepts either:
- * - `{}` for initial generation, or
- * - a revision request with draft + instruction + remaining count.
- */
-export const PostPromoDraftRequestSchema = z.union([
-	RevisePromoDraftRequestSchema,
-	GeneratePromoDraftRequestSchema,
-]);
-
-export type PostPromoDraftRequest = z.infer<typeof PostPromoDraftRequestSchema>;
+/** Empty body for POST /promotions/:promotionId/send. The server stamps now. */
+export const SendPromoRequestSchema = z.strictObject({});
 
 // Used when generation runs without a saved brief. promoDate is set in mapping.
 export const DEFAULT_PROMO_PREFERENCES = {
@@ -94,4 +78,4 @@ export const DEFAULT_PROMO_PREFERENCES = {
 	purpose: "Upcoming Event Announcement",
 	tone: "Friendly & Energetic",
 	callToAction: "Register for this event",
-} as const;
+} as const satisfies Omit<CreatePromoBrief, "promoDate">;

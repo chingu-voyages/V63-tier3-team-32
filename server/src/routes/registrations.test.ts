@@ -1,15 +1,8 @@
+import { calendarDate } from "@event-planner/event-rules";
 import { createClient } from "@supabase/supabase-js";
 import { beforeAll, describe, expect, it } from "vitest";
 import app from "../app.js";
-
-type Attendee = {
-	registrationId: string;
-	name: string;
-	email: string | null;
-	source: string | null;
-	segment: string | null;
-	checkedInAt: string | null;
-};
+import type { Registration as Attendee } from "../registrations/mapping.js";
 
 const event = {
 	name: "Spring Meetup",
@@ -43,15 +36,16 @@ function request(token: string, method: string, path: string, body?: unknown) {
 	});
 }
 
-async function createEvent(token: string) {
-	const res = await request(token, "POST", "/api/events", event);
+async function createEvent(token: string, timezone = event.timezone) {
+	const body = { ...event, timezone };
+	const res = await request(token, "POST", "/api/events", body);
 	expect(res.status).toBe(201);
 	const id = ((await res.json()) as { id: string }).id;
 	const published = await request(
 		token,
 		"POST",
 		`/api/events/${id}/publish`,
-		event,
+		body,
 	);
 	expect(published.status).toBe(200);
 	return id;
@@ -106,17 +100,31 @@ describe("POST /registrations", () => {
 		expect(attendee.registrationId).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
 	});
 
+	it("should store the event's local date when an attendee is added", async () => {
+		// Pick a zone whose current date differs from the UTC date.
+		const timezone =
+			new Date().getUTCHours() >= 12 ? "Pacific/Kiritimati" : "Etc/GMT+12";
+		const localEventId = await createEvent(organizer, timezone);
+
+		const attendee = await addAttendee(organizer, localEventId, {
+			name: "Local Date",
+		});
+
+		expect(attendee.date).toBe(calendarDate(attendee.createdAt, timezone));
+		expect(attendee.date).not.toBe(calendarDate(attendee.createdAt, "UTC"));
+	});
+
 	it("keeps the optional fields", async () => {
 		const attendee = await addAttendee(organizer, eventId, {
 			name: "Grace Hopper",
 			email: "grace@example.com",
 			source: "referral",
-			segment: "student",
+			segment: "Students & Academicians",
 		});
 		expect(attendee).toMatchObject({
 			email: "grace@example.com",
 			source: "referral",
-			segment: "student",
+			segment: "Students & Academicians",
 		});
 	});
 
@@ -141,6 +149,20 @@ describe("POST /registrations", () => {
 			"source",
 		]);
 		expect(body.error.fields).toMatchObject({ name: "Required" });
+	});
+
+	it("should return 400 when the segment is not in the audience list", async () => {
+		const res = await request(organizer, "POST", base(), {
+			name: "Ada",
+			segment: "student",
+		});
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({
+			error: {
+				code: "validation_error",
+				fields: { segment: expect.any(String) },
+			},
+		});
 	});
 
 	it.each([
@@ -303,7 +325,7 @@ describe("PATCH /registrations/:registrationId", () => {
 		const added = await addAttendee(organizer, eventId, {
 			name: "Linus",
 			source: "email",
-			segment: "dev",
+			segment: "Working Professionals",
 		});
 		const res = await request(
 			organizer,
@@ -316,7 +338,7 @@ describe("PATCH /registrations/:registrationId", () => {
 			registrationId: added.registrationId,
 			name: "Linus T",
 			source: null,
-			segment: "dev",
+			segment: "Working Professionals",
 		});
 	});
 

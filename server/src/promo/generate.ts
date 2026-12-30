@@ -1,24 +1,26 @@
 import type { Database } from "@event-planner/db-types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getModelResponse } from "../ai/client.js";
+import { EventNotFoundError } from "../events/errors.js";
+import type { EmailPromotion } from "./email-promotion.js";
 import {
-	type EventPromotionDetails,
-	getEventPromotionDetails,
-	verifyDraftGenerationInputDetails,
-} from "./mapping.js";
+	insertPromoDraft,
+	PromoAlreadySentError,
+	PromoDraftNotFoundError,
+	updatePromoDraft,
+} from "./email-promotion.js";
+import type { EventPromotionDetails } from "./mapping.js";
+import { getEventPromotionDetails } from "./mapping.js";
+import type { EventTimes } from "./prompt.js";
 import {
 	buildRevisionUserPrompt,
 	buildUserPrompt,
-	formatLocalDateTime,
+	formatEventTimes,
 	PROMO_DRAFT_SYSTEM_PROMPT,
 	PROMO_REVISION_SYSTEM_PROMPT,
 } from "./prompt.js";
-import { type PromoDraftOutput, PromoDraftOutputSchema } from "./schemas.js";
-
-export type PromoDraftRevision = {
-	draft: PromoDraftOutput;
-	revisionInstruction: string;
-};
+import type { PromoDraftOutput, RevisePromoDraftRequest } from "./schemas.js";
+import { PromoDraftOutputSchema } from "./schemas.js";
 
 export type PromoGenerationReason =
 	| "invalid_json"
@@ -40,30 +42,17 @@ export class PromoGenerationError extends Error {
 	}
 }
 
-export class PromoEventNotFoundError extends Error {
-	readonly eventId: string;
-
-	constructor(eventId: string) {
-		super(`Event not found: ${eventId}`);
-		this.name = "PromoEventNotFoundError";
-		this.eventId = eventId;
-	}
-}
-
-export class PromoDetailsMissingError extends Error {
-	readonly missing: ("startsAt" | "endsAt" | "registrationLink")[];
-
-	constructor(missing: ("startsAt" | "endsAt" | "registrationLink")[]) {
-		super(`Promo details incomplete: ${missing.join(", ")}`);
-		this.name = "PromoDetailsMissingError";
-		this.missing = missing;
-	}
-}
-
 export class EventNotPublishedError extends Error {
 	constructor() {
 		super("Publish the event before promoting it");
 		this.name = "EventNotPublishedError";
+	}
+}
+
+export class RevisionLimitReachedError extends Error {
+	constructor() {
+		super("Revision limit reached.");
+		this.name = "RevisionLimitReachedError";
 	}
 }
 
@@ -74,7 +63,7 @@ function stripMarkdownFences(text: string): string {
 	return inner === undefined ? trimmed : inner.trim();
 }
 
-export function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
+function parsePromoDraftOutput(modelOutput: string): PromoDraftOutput {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(stripMarkdownFences(modelOutput));
@@ -108,26 +97,30 @@ function unescapeDraftText(text: string) {
 		.replace(/\\r/g, "\n");
 }
 
-function requiredEventDetailStrings(input: EventPromotionDetails): string[] {
-	const start = formatLocalDateTime(input.startsAt, input.timezone);
-	const end = formatLocalDateTime(input.endsAt, input.timezone);
-	const when =
-		start && end
-			? [start.date, start.time, end.date, end.time]
-			: [input.startsAt, input.endsAt];
-	return [input.location, input.registrationLink, ...when];
+function eventTimeStrings(times: EventTimes) {
+	switch (times.kind) {
+		case "local":
+			return [
+				times.start.date,
+				times.start.time,
+				times.end.date,
+				times.end.time,
+			];
+		case "timestamp":
+			return [times.startsAt, times.endsAt];
+	}
 }
 
 /** Rejects drafts that drop or rewrite required event details. */
-export function hasEventDetails(
-	draft: PromoDraftOutput,
-	input: EventPromotionDetails,
-): void {
+function assertEventDetails(
+	draft: Readonly<PromoDraftOutput>,
+	requiredDetails: ReadonlyArray<string>,
+) {
 	const combined = `${draft.emailSubject}\n${draft.emailBody}\n${draft.socialCaption}`;
-	const missing = requiredEventDetailStrings(input).filter(
+	const hasMissingDetails = requiredDetails.some(
 		(value) => !combined.includes(value),
 	);
-	if (missing.length > 0) {
+	if (hasMissingDetails) {
 		throw new PromoGenerationError(
 			"missing_details",
 			"The model response has missing event details",
@@ -135,60 +128,130 @@ export function hasEventDetails(
 	}
 }
 
-export async function generatePromoDraft(
-	input: EventPromotionDetails,
-	revision?: PromoDraftRevision,
-): Promise<PromoDraftOutput> {
+type DraftRequest =
+	| Readonly<{
+			kind: "generation";
+			event: Readonly<EventPromotionDetails>;
+	  }>
+	| Readonly<{
+			kind: "revision";
+			event: Readonly<EventPromotionDetails>;
+			draft: Readonly<PromoDraftOutput>;
+			revisionInstruction: string;
+	  }>;
+
+function buildModelRequest(request: DraftRequest, times: EventTimes) {
+	switch (request.kind) {
+		case "generation":
+			return {
+				userInput: buildUserPrompt({ event: request.event, times }),
+				systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
+			};
+		case "revision":
+			return {
+				userInput: buildRevisionUserPrompt({
+					event: request.event,
+					times,
+					draft: request.draft,
+					revisionInstruction: request.revisionInstruction,
+				}),
+				systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
+			};
+	}
+}
+
+async function requestPromoDraft(request: DraftRequest) {
+	const { event } = request;
+	const times = formatEventTimes(event);
 	const { modelOutput } = await getModelResponse(
-		revision
-			? {
-					userInput: buildRevisionUserPrompt(
-						input,
-						revision.draft,
-						revision.revisionInstruction,
-					),
-					systemPrompt: PROMO_REVISION_SYSTEM_PROMPT,
-				}
-			: {
-					userInput: buildUserPrompt(input),
-					systemPrompt: PROMO_DRAFT_SYSTEM_PROMPT,
-				},
+		buildModelRequest(request, times),
 	);
 	const draft = parsePromoDraftOutput(modelOutput);
-	hasEventDetails(draft, input);
+	assertEventDetails(draft, [
+		event.location,
+		event.registrationLink,
+		...eventTimeStrings(times),
+	]);
 	return draft;
 }
 
-export async function generatePromoDraftForEvent(
-	db: SupabaseClient<Database>,
-	eventId: string,
-	revision?: PromoDraftRevision,
-): Promise<PromoDraftOutput> {
-	const { data: event, error: eventError } = await db
+type EventParams = Readonly<{
+	db: SupabaseClient<Database>;
+	eventId: string;
+}>;
+
+type RevisePromoDraftForEventParams = EventParams &
+	Readonly<RevisePromoDraftRequest> &
+	Readonly<{
+		promotionId: string;
+	}>;
+
+export async function generatePromoDraftForEvent({
+	db,
+	eventId,
+}: EventParams): Promise<EmailPromotion> {
+	const { data: event, error } = await db
 		.from("events")
-		.select("*")
+		.select(
+			"status, name, starts_at, ends_at, timezone, location, description, registration_link, promo_briefs(id, date, audience, purpose, tone, call_to_action)",
+		)
 		.eq("id", eventId)
 		.maybeSingle();
-
-	if (eventError) throw new Error(`Reading event: ${eventError.message}`);
-	if (!event) throw new PromoEventNotFoundError(eventId);
+	if (error) throw new Error(`Reading event: ${error.message}`);
+	if (!event) throw new EventNotFoundError(eventId);
 	if (event.status !== "upcoming") throw new EventNotPublishedError();
 
-	const res = verifyDraftGenerationInputDetails(event);
-	if (!res.ok) throw new PromoDetailsMissingError(res.missing);
+	const draft = await requestPromoDraft({
+		kind: "generation",
+		event: getEventPromotionDetails(event, event.promo_briefs),
+	});
+	return insertPromoDraft({
+		db,
+		eventId,
+		promoBriefId: event.promo_briefs?.id ?? null,
+		draft,
+	});
+}
 
-	const { data: promo_brief_details, error: dbError } = await db
-		.from("promo_briefs")
-		.select("*")
-		.eq("event_id", eventId)
+export async function revisePromoDraftForEvent({
+	db,
+	eventId,
+	promotionId,
+	revisionInstruction,
+	revisionsRemaining,
+}: RevisePromoDraftForEventParams): Promise<EmailPromotion> {
+	const { data: event, error } = await db
+		.from("events")
+		.select(
+			"status, name, starts_at, ends_at, timezone, location, description, registration_link, promo_briefs(date, audience, purpose, tone, call_to_action), email_promotion(email_subject, email_body, social_caption, sent_date)",
+		)
+		.eq("id", eventId)
+		.eq("email_promotion.id", promotionId)
 		.maybeSingle();
+	if (error) throw new Error(`Reading event: ${error.message}`);
+	if (!event) throw new EventNotFoundError(eventId);
+	if (event.status !== "upcoming") throw new EventNotPublishedError();
 
-	if (dbError) {
-		throw new Error(`Reading promo brief: ${dbError.message}`);
-	}
+	const current = event.email_promotion[0];
+	if (!current) throw new PromoDraftNotFoundError();
+	if (current.sent_date) throw new PromoAlreadySentError();
+	if (revisionsRemaining === 0) throw new RevisionLimitReachedError();
 
-	return generatePromoDraft(
-		getEventPromotionDetails(event, promo_brief_details),
-		revision,
-	);
+	const draft = await requestPromoDraft({
+		kind: "revision",
+		event: getEventPromotionDetails(event, event.promo_briefs),
+		draft: {
+			emailSubject: current.email_subject,
+			emailBody: current.email_body,
+			socialCaption: current.social_caption,
+		},
+		revisionInstruction,
+	});
+	return updatePromoDraft({
+		db,
+		eventId,
+		promotionId,
+		draft,
+		revisionInstruction,
+	});
 }

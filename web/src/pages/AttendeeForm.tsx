@@ -1,121 +1,156 @@
+import type { Enums } from "@event-planner/db-types";
+import { Constants } from "@event-planner/db-types";
 import { hasNullChar, INVALID_CHARACTER } from "@event-planner/event-rules";
-import { type FormEvent, useState } from "react";
+import type { ChangeEvent, FormEvent } from "react";
+import { useState } from "react";
+import { REGISTRATION_SOURCE_LABELS } from "../lib/registrationSource";
+import type { Audience } from "../promo/types";
+import { PROMO_AUDIENCES } from "../promo/types";
 
 export type AttendeeInput = {
 	name: string;
 	email: string | null;
-	source: "email" | "social" | "referral" | "other" | null;
+	source: Enums<"registration_source"> | null;
+	segment: Audience | null;
 };
 
-type Props = {
-	initial?: AttendeeInput;
+type AttendeeFormProps = Readonly<{
+	initialAttendee?: Readonly<AttendeeInput>;
 	submitLabel: string;
 	error?: string;
-	fieldErrors?: Record<string, string>;
+	fieldErrors?: Readonly<Record<string, string>>;
 	onSubmit: (input: AttendeeInput) => Promise<void>;
 	onCancel: () => void;
-};
+}>;
 
-const SOURCES = ["email", "social", "referral", "other"] as const;
+const SOURCES = Constants.public.Enums.registration_source;
 
-const inputClass =
+const INPUT_CLASS =
 	"w-full rounded border border-line bg-surface px-3 py-1.5 text-fg";
 
 export function AttendeeForm({
-	initial,
+	initialAttendee,
 	submitLabel,
 	error,
 	fieldErrors = {},
 	onSubmit,
 	onCancel,
-}: Props) {
-	const [name, setName] = useState(initial?.name ?? "");
-	const [email, setEmail] = useState(initial?.email ?? "");
+}: AttendeeFormProps) {
+	const [name, setName] = useState(initialAttendee?.name ?? "");
+	const [email, setEmail] = useState(initialAttendee?.email ?? "");
 	const [source, setSource] = useState<AttendeeInput["source"]>(
-		initial?.source ?? null,
+		initialAttendee?.source ?? null,
 	);
-	const [saving, setSaving] = useState(false);
+	const [segment, setSegment] = useState<AttendeeInput["segment"]>(
+		initialAttendee?.segment ?? null,
+	);
+	const [isSaving, setIsSaving] = useState(false);
 	const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
 	const shownErrors = { ...fieldErrors, ...localErrors };
 
-	async function handleSubmit(e: FormEvent) {
-		e.preventDefault();
-		const next: Record<string, string> = {};
+	function handleSourceChange(event: ChangeEvent<HTMLSelectElement>) {
+		const { value } = event.target;
+		setSource(SOURCES.find((option) => option === value) ?? null);
+	}
+
+	function handleSegmentChange(event: ChangeEvent<HTMLSelectElement>) {
+		const { value } = event.target;
+		setSegment(PROMO_AUDIENCES.find((audience) => audience === value) ?? null);
+	}
+
+	async function handleSubmit(event: FormEvent) {
+		event.preventDefault();
+		const validationErrors: Record<string, string> = {};
 		const trimmedName = name.trim();
 		const trimmedEmail = email.trim();
-		if (hasNullChar(trimmedName)) next.name = INVALID_CHARACTER;
+		if (hasNullChar(trimmedName)) validationErrors.name = INVALID_CHARACTER;
 		if (trimmedEmail && hasNullChar(trimmedEmail))
-			next.email = INVALID_CHARACTER;
-		if (Object.keys(next).length > 0) {
-			setLocalErrors(next);
+			validationErrors.email = INVALID_CHARACTER;
+		if (Object.keys(validationErrors).length > 0) {
+			setLocalErrors(validationErrors);
 			return;
 		}
 		setLocalErrors({});
-		setSaving(true);
+		setIsSaving(true);
 		try {
 			await onSubmit({
 				name: trimmedName,
 				email: trimmedEmail || null,
 				source,
+				segment,
 			});
 		} finally {
-			setSaving(false);
+			setIsSaving(false);
 		}
 	}
 
 	return (
 		<form
 			onSubmit={handleSubmit}
-			className="my-4 grid gap-3 rounded border border-line bg-surface p-4 sm:grid-cols-3"
+			className="my-4 grid gap-3 rounded border border-line bg-surface p-4 sm:grid-cols-2"
 		>
 			<label className="grid gap-1">
 				<span>Name *</span>
 				<input
-					className={inputClass}
+					className={INPUT_CLASS}
 					value={name}
 					required
 					maxLength={200}
-					onChange={(e) => setName(e.target.value)}
+					onChange={(event) => setName(event.target.value)}
 				/>
 				{shownErrors.name && <span role="alert">{shownErrors.name}</span>}
 			</label>
 			<label className="grid gap-1">
 				<span>Email</span>
 				<input
-					className={inputClass}
+					className={INPUT_CLASS}
 					type="email"
 					value={email}
 					maxLength={320}
-					onChange={(e) => setEmail(e.target.value)}
+					onChange={(event) => setEmail(event.target.value)}
 				/>
 				{shownErrors.email && <span role="alert">{shownErrors.email}</span>}
 			</label>
 			<label className="grid gap-1">
 				<span>How did you hear about this event?</span>
 				<select
-					className={inputClass}
+					className={INPUT_CLASS}
 					value={source ?? ""}
-					onChange={(e) =>
-						setSource((e.target.value || null) as AttendeeInput["source"])
-					}
+					onChange={handleSourceChange}
 				>
-					<option value="">Unknown</option>
-					{SOURCES.map((s) => (
-						<option key={s} value={s}>
-							{s}
+					<option value="">{REGISTRATION_SOURCE_LABELS.unknown}</option>
+					{SOURCES.map((option) => (
+						<option key={option} value={option}>
+							{REGISTRATION_SOURCE_LABELS[option]}
 						</option>
 					))}
 				</select>
 			</label>
+			<label className="grid gap-1">
+				<span>Audience</span>
+				<select
+					className={INPUT_CLASS}
+					value={segment ?? ""}
+					onChange={handleSegmentChange}
+				>
+					<option value="">Unknown</option>
+					{PROMO_AUDIENCES.map((audience) => (
+						<option key={audience} value={audience}>
+							{audience}
+						</option>
+					))}
+				</select>
+				{shownErrors.segment && <span role="alert">{shownErrors.segment}</span>}
+			</label>
 			{error && (
-				<p role="alert" className="m-0 sm:col-span-3">
+				<p role="alert" className="m-0 sm:col-span-2">
 					{error}
 				</p>
 			)}
-			<div className="flex gap-2 sm:col-span-3">
+			<div className="flex gap-2 sm:col-span-2">
 				<button
 					type="submit"
-					disabled={saving}
+					disabled={isSaving}
 					className="rounded bg-primary px-4 py-1.5 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-50"
 				>
 					{submitLabel}

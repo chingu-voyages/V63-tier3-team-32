@@ -11,11 +11,12 @@ export const figuresRoute = new Hono().get("/", requireOrganizer, async (c) => {
 
 	const { data, error } = await c.var.db
 		.from("events")
-		.select("id, target_attendance, revenue")
+		.select("id, name, status, target_attendance, revenue, starts_at, timezone")
 		.eq("id", id.data)
 		.maybeSingle();
 	if (error) throw new Error(`Reading event: ${error.message}`);
 	// Row-level security also hides other Organizers' events.
 	if (!data) return apiError(c, 404, "not_found", "Event not found");
-	return c.json(await loadEventFigures(c.var.db, data), 200);
+	const figures = await loadEventFigures({ db: c.var.db, event: data });
+	return c.json({ name: data.name, status: data.status, ...figures }, 200);
 });
