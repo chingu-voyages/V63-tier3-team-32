@@ -55,21 +55,19 @@ export function todayInTimeZone(timeZone: string, now = new Date()) {
 export function hasStarted(
 	startsAt: string | null | undefined,
 	now = new Date(),
-) {
-	return Boolean(startsAt) && Date.parse(startsAt as string) <= now.getTime();
+): boolean {
+	return startsAt ? Date.parse(startsAt) <= now.getTime() : false;
 }
 
 // A start must be later than now, dates today or later, and at least 30 minutes long.
-export function timeErrors(times: EventTimes, now = new Date()) {
+export function timeErrors(
+	times: Readonly<EventTimes>,
+	now = new Date(),
+): Record<string, string> {
 	const errors: Record<string, string> = {};
 	const today = todayInTimeZone(times.timezone, now);
-	if (times.startsAt && Date.parse(times.startsAt) <= now.getTime()) {
+	if (hasStarted(times.startsAt, now)) {
 		errors.startsAt = START_IN_PAST;
-	} else if (
-		times.startsAt &&
-		calendarDate(times.startsAt, times.timezone) < today
-	) {
-		errors.startsAt = DATE_IN_PAST;
 	}
 	if (times.endsAt && calendarDate(times.endsAt, times.timezone) < today) {
 		errors.endsAt = DATE_IN_PAST;
@@ -85,14 +83,15 @@ export function timeErrors(times: EventTimes, now = new Date()) {
 	return errors;
 }
 
-function calendarDate(iso: string, timeZone: string) {
-	const parts = new Intl.DateTimeFormat("en-US", {
+/** The `YYYY-MM-DD` calendar date of a timestamp in the given time zone. */
+export function calendarDate(timestamp: string, timeZone: string): string {
+	const dateParts = new Intl.DateTimeFormat("en-US", {
 		timeZone,
 		year: "numeric",
 		month: "2-digit",
 		day: "2-digit",
-	}).formatToParts(new Date(iso));
-	const part = (type: Intl.DateTimeFormatPartTypes) =>
-		parts.find((item) => item.type === type)?.value ?? "";
-	return `${part("year")}-${part("month")}-${part("day")}`;
+	}).formatToParts(new Date(timestamp));
+	const findDatePart = (partType: Intl.DateTimeFormatPartTypes) =>
+		dateParts.find((datePart) => datePart.type === partType)?.value ?? "";
+	return `${findDatePart("year")}-${findDatePart("month")}-${findDatePart("day")}`;
 }

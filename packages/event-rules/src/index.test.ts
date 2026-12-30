@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	calendarDate,
 	DATE_IN_PAST,
 	hasLetter,
 	hasNullChar,
@@ -87,6 +88,20 @@ describe("hasStarted", () => {
 	it("is false before the start, and when there is no start", () => {
 		expect(hasStarted("2026-12-23T15:01:00.000Z", now)).toBe(false);
 		expect(hasStarted(null, now)).toBe(false);
+	});
+});
+
+describe("calendarDate", () => {
+	it("should return the next day when the time zone is ahead of UTC past midnight", () => {
+		expect(calendarDate("2026-12-23T15:00:00.000Z", "Pacific/Auckland")).toBe(
+			"2026-12-24",
+		);
+	});
+
+	it("should return the previous day when the time zone is behind UTC before midnight", () => {
+		expect(
+			calendarDate("2026-12-23T02:00:00.000Z", "America/Los_Angeles"),
+		).toBe("2026-12-22");
 	});
 });
 
