@@ -25,129 +25,151 @@ Return a JSON object and nothing else. Do not wrap the JSON in markdown fences. 
 Apply only the organiser revision instruction to the current draft. Keep the start date, start time, end date, end time, timezone, location, and registration link exactly as they appear in the event details. Do not change those event details.
 `;
 
-type FormattedLocalDateTime = {
+const OUTPUT_INSTRUCTIONS = `Return only a JSON object with exactly these keys and string values:
+{"emailSubject":"...","emailBody":"...","socialCaption":"..."}
+Do not wrap the JSON in markdown fences. Do not add any other text.`;
+
+type FormattedLocalDateTime = Readonly<{
 	date: string;
 	time: string;
-};
+}>;
+
+export type EventTimes =
+	| Readonly<{
+			kind: "local";
+			start: FormattedLocalDateTime;
+			end: FormattedLocalDateTime;
+	  }>
+	| Readonly<{ kind: "timestamp"; startsAt: string; endsAt: string }>;
+
+type PromptInput = Readonly<{
+	event: Readonly<EventPromotionDetails>;
+	times: EventTimes;
+}>;
+
+type RevisionPromptInput = PromptInput &
+	Readonly<{
+		draft: Readonly<PromoDraftOutput>;
+		revisionInstruction: string;
+	}>;
+
+function formatDate(date: Date, timeZone: string) {
+	return new Intl.DateTimeFormat("en-GB", {
+		dateStyle: "full",
+		timeZone,
+	}).format(date);
+}
 
 export function formatLocalDateTime(
-	iso: string,
+	timestamp: string,
 	timeZone: string,
 ): FormattedLocalDateTime | null {
-	if (Number.isNaN(Date.parse(iso))) return null;
+	const date = new Date(timestamp);
+	if (Number.isNaN(date.getTime())) return null;
 	try {
-		const when = new Date(iso);
 		return {
-			date: new Intl.DateTimeFormat("en-GB", {
-				dateStyle: "full",
-				timeZone,
-			}).format(when),
+			date: formatDate(date, timeZone),
 			time: new Intl.DateTimeFormat("en-GB", {
 				timeStyle: "short",
 				timeZone,
-			}).format(when),
+			}).format(date),
 		};
 	} catch {
 		return null;
 	}
 }
 
-function descriptionLine(description: string | null): string {
+export function formatEventTimes(
+	event: Readonly<
+		Pick<EventPromotionDetails, "startsAt" | "endsAt" | "timezone">
+	>,
+): EventTimes {
+	const start = formatLocalDateTime(event.startsAt, event.timezone);
+	const end = formatLocalDateTime(event.endsAt, event.timezone);
+	if (start && end) return { kind: "local", start, end };
+	return { kind: "timestamp", startsAt: event.startsAt, endsAt: event.endsAt };
+}
+
+function formatPromoDate(promoDate: string) {
+	const date = new Date(`${promoDate}T00:00:00Z`);
+	return Number.isNaN(date.getTime()) ? promoDate : formatDate(date, "UTC");
+}
+
+function preferencesBlock(
+	preferences: Readonly<EventPromotionDetails["preferences"]>,
+) {
+	return `Promotion preferences:
+Promo date: ${formatPromoDate(preferences.promoDate)}
+Audience: ${preferences.audience}
+Purpose: ${preferences.purpose}
+Tone: ${preferences.tone}
+Call to action: ${preferences.callToAction}`;
+}
+
+function descriptionLine(description: string | null) {
 	const text = description?.trim() ?? "";
 	if (text.length === 0) return "";
 	return `\nDescription: ${text}`;
 }
 
-function formattedEventInformation(
-	input: EventPromotionDetails,
-	start: FormattedLocalDateTime,
-	end: FormattedLocalDateTime,
-): string {
-	return `
-	Name: ${input.name}
-	Start date: ${start.date}
-	Start time: ${start.time}
-	End date: ${end.date}
-	End time: ${end.time}
-	Timezone: ${input.timezone}
-	Location: ${input.location}${descriptionLine(input.description)}
-	Registration link: ${input.registrationLink}`;
+function eventTimesBlock(times: EventTimes) {
+	switch (times.kind) {
+		case "local":
+			return `Start date: ${times.start.date}
+Start time: ${times.start.time}
+End date: ${times.end.date}
+End time: ${times.end.time}`;
+		case "timestamp":
+			return `Start timestamp: ${times.startsAt}
+End timestamp: ${times.endsAt}`;
+	}
 }
 
-function defaultEventInformation(input: EventPromotionDetails): string {
-	return `
-	Name: ${input.name}
-	Start timestamp: ${input.startsAt}
-	End timestamp: ${input.endsAt}
-	Timezone: ${input.timezone}
-	Location: ${input.location}${descriptionLine(input.description)}
-	Registration link: ${input.registrationLink}
-	`;
-}
+function eventDetailsBlock({ event, times }: PromptInput) {
+	return `Event details. Use the start date, start time, end date, end time, timezone, location, and registration link exactly as written below:
 
-function eventDetailsBlock(event: EventPromotionDetails): string {
-	const start = formatLocalDateTime(event.startsAt, event.timezone);
-	const end = formatLocalDateTime(event.endsAt, event.timezone);
-	return start && end
-		? formattedEventInformation(event, start, end)
-		: defaultEventInformation(event);
+Name: ${event.name}
+${eventTimesBlock(times)}
+Timezone: ${event.timezone}
+Location: ${event.location}${descriptionLine(event.description)}
+Registration link: ${event.registrationLink}`;
 }
 
 /**
  * Interpolates promo preferences and confirmed event details into the user
  * template. Required details must already be present; this does not fill gaps.
  */
-export function buildUserPrompt(event: EventPromotionDetails): string {
-	const { preferences } = event;
-	const eventInformation = eventDetailsBlock(event);
-
+export function buildUserPrompt(input: PromptInput): string {
 	return `Write the promotion for this event.
 
-					Promotion preferences:
-					Audience: ${preferences.audience}
-					Purpose: ${preferences.purpose}
-					Tone: ${preferences.tone}
-					Call to action: ${preferences.callToAction}
+${preferencesBlock(input.event.preferences)}
 
-					Event details. Use the start date, start time, end date, end time, timezone, location, and registration link exactly as written below:
+${eventDetailsBlock(input)}
 
-					${eventInformation}
-
-					Return only a JSON object with exactly these keys and string values:
-					{"emailSubject":"...","emailBody":"...","socialCaption":"..."}
-					Do not wrap the JSON in markdown fences. Do not add any other text.`;
+${OUTPUT_INSTRUCTIONS}`;
 }
 
 /**
  * Interpolates promo preferences, confirmed event details, the current draft,
  * and the organiser revision instruction into the revision user template.
  */
-export function buildRevisionUserPrompt(
-	event: EventPromotionDetails,
-	draft: PromoDraftOutput,
-	revisionInstruction: string,
-): string {
-	const { preferences } = event;
-
+export function buildRevisionUserPrompt({
+	event,
+	times,
+	draft,
+	revisionInstruction,
+}: RevisionPromptInput): string {
 	return `Revise the promotion for this event.
 
-					Promotion preferences:
-					Audience: ${preferences.audience}
-					Purpose: ${preferences.purpose}
-					Tone: ${preferences.tone}
-					Call to action: ${preferences.callToAction}
+${preferencesBlock(event.preferences)}
 
-					Event details. Use the start date, start time, end date, end time, timezone, location, and registration link exactly as written below:
+${eventDetailsBlock({ event, times })}
 
-					${eventDetailsBlock(event)}
+Current draft:
+${JSON.stringify(draft)}
 
-					Current draft:
-					${JSON.stringify(draft)}
+Organiser revision instruction:
+${revisionInstruction}
 
-					Organiser revision instruction:
-					${revisionInstruction}
-
-					Return only a JSON object with exactly these keys and string values:
-					{"emailSubject":"...","emailBody":"...","socialCaption":"..."}
-					Do not wrap the JSON in markdown fences. Do not add any other text.`;
+${OUTPUT_INSTRUCTIONS}`;
 }

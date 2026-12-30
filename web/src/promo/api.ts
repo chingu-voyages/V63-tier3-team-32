@@ -1,34 +1,51 @@
 import { client } from "../api";
-import { getOrganizerAuthHeaders } from "../auth";
+import { getOrganizerAuthHeaders, isUnauthorized } from "../auth";
 import type {
 	EventInformation,
 	EventPromotionPreferenceForm,
+	EventRecord,
 	PromoDraft,
 	RevisionRequest,
 } from "./types";
 
-type ApiErrorResponse = {
-	error?: { code?: string; message?: string; fields?: Record<string, string> };
+type ApiError = {
+	message: string | null;
+	fields: Record<string, string>;
 };
 
-async function readApiErrorResponse(
-	response: Response,
-): Promise<ApiErrorResponse> {
-	try {
-		return (await response.json()) as ApiErrorResponse;
-	} catch {
-		return {};
-	}
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
 }
 
-type EventRecord = {
-	name?: string;
-	startsAt?: string | null;
-	endsAt?: string | null;
-	timezone?: string | null;
-	location?: string | null;
-	registrationLink?: string | null;
-};
+function readFields(fields: unknown) {
+	if (!isRecord(fields)) return {};
+	return Object.fromEntries(
+		Object.entries(fields).filter(
+			(entry): entry is [string, string] => typeof entry[1] === "string",
+		),
+	);
+}
+
+async function readApiError(response: Response): Promise<ApiError> {
+	const body: unknown = await response.json().catch(() => null);
+	if (!isRecord(body) || !isRecord(body.error)) {
+		return { message: null, fields: {} };
+	}
+	const { message, fields } = body.error;
+	return {
+		message: typeof message === "string" ? message : null,
+		fields: readFields(fields),
+	};
+}
+
+async function readErrorMessage(response: Response, fallback: string) {
+	const { message } = await readApiError(response);
+	return message ?? fallback;
+}
+
+async function authOptions() {
+	return { headers: await getOrganizerAuthHeaders() };
+}
 
 function formatInstant(
 	iso: string,
@@ -45,11 +62,24 @@ function formatInstant(
 	}
 }
 
+type EventDetailsRecord = Readonly<
+	Pick<
+		EventRecord,
+		| "name"
+		| "startsAt"
+		| "endsAt"
+		| "timezone"
+		| "location"
+		| "registrationLink"
+	>
+>;
+
 /** Maps GET /api/events/:id (startsAt + timezone). */
-export function toEventInformation(record: EventRecord): EventInformation {
+export function toEventInformation(
+	record: EventDetailsRecord,
+): EventInformation {
 	const timeZone = record.timezone || "UTC";
-	const startsAt = record.startsAt;
-	const endsAt = record.endsAt;
+	const { startsAt, endsAt } = record;
 	const date = startsAt
 		? (formatInstant(startsAt, timeZone, { dateStyle: "full" }) ?? "—")
 		: "—";
@@ -61,14 +91,26 @@ export function toEventInformation(record: EventRecord): EventInformation {
 		: "—";
 
 	return {
-		name: record.name ?? "Event",
+		name: record.name,
 		date,
 		time,
-		startsAt: startsAt ?? null,
-		endsAt: endsAt ?? null,
+		startsAt,
+		endsAt,
 		endTime,
 		location: record.location ?? "—",
-		registrationLink: record.registrationLink ?? null,
+		registrationLink: record.registrationLink,
+	};
+}
+
+function toPreferences(
+	brief: Readonly<EventPromotionPreferenceForm>,
+): EventPromotionPreferenceForm {
+	return {
+		promoDate: brief.promoDate,
+		audience: brief.audience,
+		purpose: brief.purpose,
+		tone: brief.tone,
+		callToAction: brief.callToAction,
 	};
 }
 
@@ -81,27 +123,23 @@ export type FetchEventInformationResult =
 export async function fetchEventInformation(
 	eventId: string,
 ): Promise<FetchEventInformationResult> {
-	const eventResponse = await client.api.events[":id"].$get(
+	const response = await client.api.events[":id"].$get(
 		{ param: { id: eventId } },
-		{ headers: await getOrganizerAuthHeaders() },
+		await authOptions(),
 	);
-	const statusCode = eventResponse.status as number;
 
-	if (statusCode === 401) return { status: "unauthorized" };
-	if (statusCode === 404) return { status: "not_found" };
-	if (!eventResponse.ok) {
-		const errorBody = await readApiErrorResponse(eventResponse);
+	if (isUnauthorized(response)) return { status: "unauthorized" };
+	if (response.status === 404) return { status: "not_found" };
+	if (response.status !== 200) {
 		return {
 			status: "error",
-			message: errorBody.error?.message ?? "Could not load the event.",
+			message: await readErrorMessage(response, "Could not load the event."),
 		};
 	}
 
 	return {
 		status: "loaded",
-		eventInformation: toEventInformation(
-			(await eventResponse.json()) as EventRecord,
-		),
+		eventInformation: toEventInformation(await response.json()),
 	};
 }
 
@@ -114,34 +152,26 @@ export type FetchPreferencesResult =
 export async function fetchPreferences(
 	eventId: string,
 ): Promise<FetchPreferencesResult> {
-	const preferenceResponse = await client.api.events[":eventId"][
-		"promo-brief"
-	].$get({ param: { eventId } }, { headers: await getOrganizerAuthHeaders() });
+	const response = await client.api.events[":eventId"]["promo-brief"].$get(
+		{ param: { eventId } },
+		await authOptions(),
+	);
 
-	const statusCode = preferenceResponse.status as number;
-
-	if (statusCode === 401) return { status: "unauthorized" };
-	if (statusCode === 404) return { status: "none" };
-
-	if (!preferenceResponse.ok) {
-		const errorBody = await readApiErrorResponse(preferenceResponse);
+	if (isUnauthorized(response)) return { status: "unauthorized" };
+	if (response.status === 404) return { status: "none" };
+	if (response.status !== 200) {
 		return {
 			status: "error",
-			message: errorBody.error?.message ?? "Could not load the promo brief.",
+			message: await readErrorMessage(
+				response,
+				"Could not load the promo brief.",
+			),
 		};
 	}
 
-	const loadedPreferences =
-		(await preferenceResponse.json()) as EventPromotionPreferenceForm;
 	return {
 		status: "loaded",
-		preferences: {
-			promoDate: loadedPreferences.promoDate,
-			audience: loadedPreferences.audience,
-			purpose: loadedPreferences.purpose,
-			tone: loadedPreferences.tone,
-			callToAction: loadedPreferences.callToAction,
-		},
+		preferences: toPreferences(await response.json()),
 	};
 }
 
@@ -151,48 +181,63 @@ export type SavePreferencesResult =
 	| { status: "invalid"; message: string; fields: Record<string, string> }
 	| { status: "error"; message: string };
 
-export async function savePreferences(
-	eventId: string,
-	preferences: EventPromotionPreferenceForm,
-): Promise<SavePreferencesResult> {
-	const saveResponse = await client.api.events[":eventId"]["promo-brief"].$put(
+export async function savePreferences({
+	eventId,
+	preferences,
+}: Readonly<{
+	eventId: string;
+	preferences: Readonly<EventPromotionPreferenceForm>;
+}>): Promise<SavePreferencesResult> {
+	const response = await client.api.events[":eventId"]["promo-brief"].$put(
 		{ param: { eventId }, json: preferences },
-		{ headers: await getOrganizerAuthHeaders() },
+		await authOptions(),
 	);
 
-	const statusCode = saveResponse.status as number;
+	if (isUnauthorized(response)) return { status: "unauthorized" };
 
-	if (statusCode === 401) return { status: "unauthorized" };
-
-	if (statusCode === 400) {
-		const errorBody = await readApiErrorResponse(saveResponse);
-		return {
-			status: "invalid",
-			message: errorBody.error?.message ?? "Invalid request",
-			fields: errorBody.error?.fields ?? {},
-		};
+	if (response.status === 400) {
+		const { message, fields } = await readApiError(response);
+		return { status: "invalid", message: message ?? "Invalid request", fields };
 	}
 
-	if (!saveResponse.ok) {
-		const errorBody = await readApiErrorResponse(saveResponse);
+	if (response.status !== 200) {
 		return {
 			status: "error",
-			message: errorBody.error?.message ?? "Could not save the promo brief.",
+			message: await readErrorMessage(
+				response,
+				"Could not save the promo brief.",
+			),
 		};
 	}
 
-	const savedPreferences =
-		(await saveResponse.json()) as EventPromotionPreferenceForm;
-	return {
-		status: "saved",
-		preferences: {
-			promoDate: savedPreferences.promoDate,
-			audience: savedPreferences.audience,
-			purpose: savedPreferences.purpose,
-			tone: savedPreferences.tone,
-			callToAction: savedPreferences.callToAction,
-		},
-	};
+	return { status: "saved", preferences: toPreferences(await response.json()) };
+}
+
+export type FetchPromotionsResult =
+	| { status: "loaded"; promotions: PromoDraft[] }
+	| { status: "unauthorized" }
+	| { status: "error"; message: string };
+
+export async function fetchPromotions(
+	eventId: string,
+): Promise<FetchPromotionsResult> {
+	const response = await client.api.events[":eventId"].promotions.$get(
+		{ param: { eventId } },
+		await authOptions(),
+	);
+
+	if (isUnauthorized(response)) return { status: "unauthorized" };
+	if (response.status !== 200) {
+		return {
+			status: "error",
+			message: await readErrorMessage(
+				response,
+				"Could not load the promotions.",
+			),
+		};
+	}
+
+	return { status: "loaded", promotions: await response.json() };
 }
 
 export type GeneratePromotionResult =
@@ -204,106 +249,132 @@ export type GeneratePromotionResult =
 export async function generatePromotion(
 	eventId: string,
 ): Promise<GeneratePromotionResult> {
-	const generateResponse = await client.api.events[":eventId"].promotions.$post(
+	const response = await client.api.events[":eventId"].promotions.$post(
 		{ param: { eventId }, json: {} },
-		{ headers: await getOrganizerAuthHeaders() },
+		await authOptions(),
 	);
 
-	const statusCode = generateResponse.status as number;
+	if (isUnauthorized(response)) return { status: "unauthorized" };
 
-	if (statusCode === 401) return { status: "unauthorized" };
-
-	if (statusCode === 409) {
-		const errorBody = await readApiErrorResponse(generateResponse);
+	if (response.status === 409) {
+		const { message, fields } = await readApiError(response);
 		return {
 			status: "missing",
-			message:
-				errorBody.error?.message ??
-				"Add the missing event details before generating",
-			fields: errorBody.error?.fields ?? {},
+			message: message ?? "Add the missing event details before generating",
+			fields,
 		};
 	}
 
-	if (!generateResponse.ok) {
-		const errorBody = await readApiErrorResponse(generateResponse);
+	if (response.status !== 200) {
 		return {
 			status: "error",
-			message:
-				errorBody.error?.message ??
+			message: await readErrorMessage(
+				response,
 				"Could not generate the promotion draft. Retry.",
+			),
 		};
 	}
 
-	const draft = (await generateResponse.json()) as PromoDraft;
-	return {
-		status: "generated",
-		draft: {
-			emailSubject: draft.emailSubject,
-			emailBody: draft.emailBody,
-			socialCaption: draft.socialCaption,
-		},
-	};
+	return { status: "generated", draft: await response.json() };
 }
+
+type PromotionTarget = Readonly<{
+	eventId: string;
+	promotionId: string;
+}>;
 
 export type RevisePromotionResult =
 	| { status: "revised"; draft: PromoDraft }
 	| { status: "unauthorized" }
-	| { status: "missing"; message: string; fields: Record<string, string> }
+	| { status: "conflict"; message: string }
 	| { status: "not_allowed"; message: string }
 	| { status: "error"; message: string };
 
-export async function revisePromotion(
-	eventId: string,
-	revisionRequest: RevisionRequest,
-): Promise<RevisePromotionResult> {
-	const reviseResponse = await client.api.events[":eventId"].promotions.$post(
-		{
-			param: { eventId },
-			json: revisionRequest,
-		},
-		{ headers: await getOrganizerAuthHeaders() },
+export async function revisePromotion({
+	eventId,
+	promotionId,
+	revision,
+}: PromotionTarget &
+	Readonly<{
+		revision: Readonly<RevisionRequest>;
+	}>): Promise<RevisePromotionResult> {
+	const response = await client.api.events[":eventId"].promotions[
+		":promotionId"
+	].revisions.$post(
+		{ param: { eventId, promotionId }, json: revision },
+		await authOptions(),
 	);
 
-	const statusCode = reviseResponse.status as number;
+	if (isUnauthorized(response)) return { status: "unauthorized" };
 
-	if (statusCode === 401) return { status: "unauthorized" };
-
-	if (statusCode === 405) {
-		const errorBody = await readApiErrorResponse(reviseResponse);
+	if (response.status === 405) {
 		return {
 			status: "not_allowed",
-			message: errorBody.error?.message ?? "Revision limit reached.",
+			message: await readErrorMessage(response, "Revision limit reached."),
 		};
 	}
 
-	if (statusCode === 409) {
-		const errorBody = await readApiErrorResponse(reviseResponse);
+	if (response.status === 409) {
 		return {
-			status: "missing",
-			message:
-				errorBody.error?.message ??
-				"Add the missing event details before revising",
-			fields: errorBody.error?.fields ?? {},
+			status: "conflict",
+			message: await readErrorMessage(
+				response,
+				"This promotion cannot be revised.",
+			),
 		};
 	}
 
-	if (!reviseResponse.ok) {
-		const errorBody = await readApiErrorResponse(reviseResponse);
+	if (response.status !== 200) {
 		return {
 			status: "error",
-			message:
-				errorBody.error?.message ??
+			message: await readErrorMessage(
+				response,
 				"Could not revise the promotion draft. Retry.",
+			),
 		};
 	}
 
-	const draft = (await reviseResponse.json()) as PromoDraft;
-	return {
-		status: "revised",
-		draft: {
-			emailSubject: draft.emailSubject,
-			emailBody: draft.emailBody,
-			socialCaption: draft.socialCaption,
-		},
-	};
+	return { status: "revised", draft: await response.json() };
+}
+
+export type SendPromotionResult =
+	| { status: "sent"; promotion: PromoDraft }
+	| { status: "unauthorized" }
+	| { status: "conflict"; message: string }
+	| { status: "error"; message: string };
+
+export async function sendPromotion({
+	eventId,
+	promotionId,
+}: PromotionTarget): Promise<SendPromotionResult> {
+	const response = await client.api.events[":eventId"].promotions[
+		":promotionId"
+	].send.$post(
+		{ param: { eventId, promotionId }, json: {} },
+		await authOptions(),
+	);
+
+	if (isUnauthorized(response)) return { status: "unauthorized" };
+
+	if (response.status === 409) {
+		return {
+			status: "conflict",
+			message: await readErrorMessage(
+				response,
+				"This promotion has already been marked sent.",
+			),
+		};
+	}
+
+	if (response.status !== 200) {
+		return {
+			status: "error",
+			message: await readErrorMessage(
+				response,
+				"Could not mark the promotion as sent.",
+			),
+		};
+	}
+
+	return { status: "sent", promotion: await response.json() };
 }

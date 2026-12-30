@@ -1,8 +1,5 @@
 import { OpenRouter as OpenRouterClient } from "@openrouter/sdk";
-import type {
-	IncompleteDetails,
-	OpenResponsesResult,
-} from "@openrouter/sdk/models";
+import type { OpenResponsesResult } from "@openrouter/sdk/models";
 import {
 	ModelCallError,
 	mapEmptyResponse,
@@ -102,7 +99,6 @@ export type ModelRequest = {
 
 export type ModelResponse = {
 	modelOutput: string;
-	incompleteDetails: IncompleteDetails | null;
 };
 
 /**
@@ -114,7 +110,7 @@ export async function getModelResponse({
 	userInput,
 	modelName: requestedModel,
 	systemPrompt: requestedSystemPrompt,
-}: ModelRequest): Promise<ModelResponse> {
+}: Readonly<ModelRequest>): Promise<ModelResponse> {
 	const openRouter = getOpenRouterClient();
 	const primaryModel = getModel(requestedModel);
 	const models = [
@@ -145,10 +141,7 @@ export async function getModelResponse({
 			throw mapEmptyResponse(response.model ?? primaryModel);
 		}
 
-		return {
-			modelOutput: text,
-			incompleteDetails: response.incompleteDetails ?? null,
-		};
+		return { modelOutput: text };
 	} catch (error) {
 		throw mapThrownError(error, primaryModel);
 	}

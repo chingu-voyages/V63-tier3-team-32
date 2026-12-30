@@ -6,7 +6,7 @@ export type ErrorCode =
 	| "not_found"
 	| "not_allowed"
 	| "conflict"
-	| "draft_generation_failed";
+	| "draft_could_not_be_created";
 
 export function apiError<S extends 400 | 401 | 404 | 405 | 409 | 502>(
 	c: Context,

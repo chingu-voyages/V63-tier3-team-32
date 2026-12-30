@@ -1,5 +1,6 @@
-import type { Tables, TablesInsert } from "@event-planner/db-types";
-import { type CreatePromoBrief, DEFAULT_PROMO_PREFERENCES } from "./schemas.js";
+import type { Enums, Tables, TablesInsert } from "@event-planner/db-types";
+import type { CreatePromoBrief } from "./schemas.js";
+import { DEFAULT_PROMO_PREFERENCES } from "./schemas.js";
 
 export function toRow(
 	promo: CreatePromoBrief,
@@ -29,29 +30,26 @@ export function toPromoBrief(row: Tables<"promo_briefs">) {
 	};
 }
 
-export type DraftGenerationVerificationResult =
-	| { ok: true }
-	| { ok: false; missing: ("startsAt" | "endsAt" | "registrationLink")[] };
+type RequiredEventDetail = "startsAt" | "endsAt" | "registrationLink";
 
-function isMissing(value: string | null) {
-	return value === null || value.trim() === "";
+export class PromoDetailsMissingError extends Error {
+	readonly missing: RequiredEventDetail[];
+
+	constructor(missing: RequiredEventDetail[]) {
+		super(`Promo details incomplete: ${missing.join(", ")}`);
+		this.name = "PromoDetailsMissingError";
+		this.missing = missing;
+	}
 }
 
-export function verifyDraftGenerationInputDetails(
-	event: Tables<"events">,
-): DraftGenerationVerificationResult {
-	const missing: ("startsAt" | "endsAt" | "registrationLink")[] = [];
-	if (isMissing(event.starts_at)) missing.push("startsAt");
-	if (isMissing(event.ends_at)) missing.push("endsAt");
-	if (isMissing(event.registration_link)) missing.push("registrationLink");
-	if (missing.length > 0) return { ok: false, missing };
-	return { ok: true };
+function present(value: string | null) {
+	return value?.trim() ? value : null;
 }
 
 export type EventPromotionDetails = {
 	preferences: {
 		promoDate: string;
-		audience: string;
+		audience: Enums<"audience">;
 		purpose: string;
 		tone: string;
 		callToAction: string;
@@ -69,22 +67,35 @@ function utcToday() {
 	return new Date().toISOString().slice(0, 10);
 }
 
-export function getEventPromotionDetails(
-	event: Tables<"events">,
-	brief: Tables<"promo_briefs"> | null,
-): EventPromotionDetails {
-	const verification = verifyDraftGenerationInputDetails(event);
-	if (!verification.ok) {
-		throw new Error(
-			`Required event details are missing: ${verification.missing.join(", ")}`,
-		);
-	}
+type PromoBriefPreferences = Pick<
+	Tables<"promo_briefs">,
+	"date" | "audience" | "purpose" | "tone" | "call_to_action"
+>;
 
-	const startsAt = event.starts_at;
-	const endsAt = event.ends_at;
-	const registrationLink = event.registration_link;
-	if (startsAt === null || endsAt === null || registrationLink === null) {
-		throw new Error("Required event details are missing");
+type EventPromotionColumns = Pick<
+	Tables<"events">,
+	| "name"
+	| "starts_at"
+	| "ends_at"
+	| "timezone"
+	| "location"
+	| "description"
+	| "registration_link"
+>;
+
+export function getEventPromotionDetails(
+	event: Readonly<EventPromotionColumns>,
+	brief: Readonly<PromoBriefPreferences> | null,
+): EventPromotionDetails {
+	const startsAt = present(event.starts_at);
+	const endsAt = present(event.ends_at);
+	const registrationLink = present(event.registration_link);
+	if (!startsAt || !endsAt || !registrationLink) {
+		const missing: RequiredEventDetail[] = [];
+		if (!startsAt) missing.push("startsAt");
+		if (!endsAt) missing.push("endsAt");
+		if (!registrationLink) missing.push("registrationLink");
+		throw new PromoDetailsMissingError(missing);
 	}
 
 	const preferences = brief

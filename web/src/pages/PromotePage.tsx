@@ -1,4 +1,5 @@
 import { hasStarted } from "@event-planner/event-rules";
+import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { SignInPrompt } from "../components/SignInPrompt";
@@ -6,28 +7,72 @@ import { isUuid } from "../lib/eventId";
 import {
 	fetchEventInformation,
 	fetchPreferences,
+	fetchPromotions,
 	generatePromotion,
 	revisePromotion,
 	savePreferences,
+	sendPromotion,
 } from "../promo/api";
 import { Dropdown } from "../promo/Dropdown";
 import { PromoMarkdown } from "../promo/PromoMarkdown";
+import { formatSentStamp } from "../promo/sent-date";
+import type {
+	EventInformation,
+	EventPromotionPreferenceForm,
+	PromoDraft,
+	RevisionsRemaining,
+} from "../promo/types";
 import {
 	DEFAULT_AUDIENCE,
 	DEFAULT_PURPOSE,
 	DEFAULT_TONE,
-	type EventInformation,
-	type EventPromotionPreferenceForm,
 	MAX_REVISIONS,
 	OTHER_OPTION,
 	PROMO_AUDIENCES,
 	PROMO_PURPOSES,
 	PROMO_TONES,
-	type PromoDraft,
-	type RevisionsRemaining,
 } from "../promo/types";
 
-type LoadStatus = "loading" | "ready" | "error" | "unauthorized";
+type LoadState =
+	| { status: "loading" }
+	| { status: "not_found" }
+	| { status: "unauthorized" }
+	| {
+			status: "error";
+			message: string;
+			eventInformation: EventInformation | null;
+	  }
+	| {
+			status: "ready";
+			eventInformation: EventInformation;
+			preferences: EventPromotionPreferenceForm | null;
+			latestPromotion: PromoDraft | null;
+	  };
+
+type SaveState =
+	| { status: "idle" }
+	| { status: "saving" }
+	| { status: "saved"; message: string }
+	| { status: "error"; message: string };
+
+type GenerateState =
+	| { status: "idle" }
+	| { status: "generating" }
+	| { status: "error"; message: string };
+
+type ReviseState =
+	| { status: "idle" }
+	| { status: "revising" }
+	| { status: "error"; message: string }
+	| { status: "conflict"; message: string };
+
+type SendState =
+	| { status: "idle" }
+	| { status: "sending" }
+	| { status: "error"; message: string }
+	| { status: "conflict"; message: string };
+
+const IDLE = { status: "idle" } as const;
 
 const REQUIRED_EVENT_DETAIL_LABELS = {
 	startsAt: "start time",
@@ -35,358 +80,428 @@ const REQUIRED_EVENT_DETAIL_LABELS = {
 	registrationLink: "registration link",
 } as const;
 
-function getMissingEventDetails(info: EventInformation | null): string[] {
-	const missing: string[] = [];
-	if (!info?.startsAt) missing.push(REQUIRED_EVENT_DETAIL_LABELS.startsAt);
-	if (!info?.endsAt) missing.push(REQUIRED_EVENT_DETAIL_LABELS.endsAt);
-	if (!info?.registrationLink)
-		missing.push(REQUIRED_EVENT_DETAIL_LABELS.registrationLink);
-	return missing;
+const NEXT_REVISIONS_REMAINING = {
+	3: 2,
+	2: 1,
+	1: 0,
+	0: 0,
+} as const satisfies Record<RevisionsRemaining, RevisionsRemaining>;
+
+const REQUIRED_EVENT_DETAILS = [
+	"startsAt",
+	"endsAt",
+	"registrationLink",
+] as const satisfies ReadonlyArray<keyof typeof REQUIRED_EVENT_DETAIL_LABELS>;
+
+function getMissingEventDetails(
+	eventInformation: Readonly<EventInformation>,
+): string[] {
+	return REQUIRED_EVENT_DETAILS.filter((field) => !eventInformation[field]).map(
+		(field) => REQUIRED_EVENT_DETAIL_LABELS[field],
+	);
 }
 
-function missingEventDetailsMessage(labels: string[]) {
+function eventDetailLabel(field: string) {
+	return (
+		Object.entries(REQUIRED_EVENT_DETAIL_LABELS).find(
+			([key]) => key === field,
+		)?.[1] ?? field
+	);
+}
+
+function missingEventDetailsMessage(labels: ReadonlyArray<string>) {
 	return `Missing: ${labels.join(", ")}. Add them before generating.`;
 }
 
-const defaultForm = (): EventPromotionPreferenceForm => ({
-	promoDate: new Date().toISOString().slice(0, 10),
-	audience: DEFAULT_AUDIENCE,
-	purpose: DEFAULT_PURPOSE,
-	tone: DEFAULT_TONE,
-	callToAction: "",
-});
-
-function usePromoBrief(eventId: string) {
-	const [eventInformation, setEventInformation] =
-		useState<EventInformation | null>(null);
-
-	const [loadedPreferences, setLoadedPreferences] =
-		useState<EventPromotionPreferenceForm | null>(null);
-
-	const [loadStatus, setLoadStatus] = useState<LoadStatus>("loading");
-	const [loadMessage, setLoadMessage] = useState<string | null>(null);
-
-	useEffect(() => {
-		if (!eventId) return;
-
-		let ignoreStaleLoad = false;
-
-		async function loadInitialData() {
-			setLoadStatus("loading");
-			setLoadMessage(null);
-
-			setEventInformation(null);
-			// Only a saved brief should populate loadedPreferences (and remount
-			// dropdowns). Defaults already live in the form state.
-			setLoadedPreferences(null);
-
-			if (!isUuid(eventId)) {
-				setLoadStatus("error");
-				setLoadMessage("Event not found");
-				return;
-			}
-
-			try {
-				const eventInformationResult = await fetchEventInformation(eventId);
-
-				if (ignoreStaleLoad) return;
-
-				if (eventInformationResult.status === "unauthorized") {
-					setLoadStatus("unauthorized");
-					return;
-				}
-				if (eventInformationResult.status === "not_found") {
-					setLoadStatus("error");
-					setLoadMessage("Event not found");
-					return;
-				}
-				if (eventInformationResult.status === "error") {
-					setLoadStatus("error");
-					setLoadMessage(eventInformationResult.message);
-					return;
-				}
-
-				setEventInformation(eventInformationResult.eventInformation);
-
-				const preferenceResult = await fetchPreferences(eventId);
-
-				if (ignoreStaleLoad) return;
-
-				if (preferenceResult.status === "unauthorized") {
-					setLoadStatus("unauthorized");
-					return;
-				}
-
-				if (preferenceResult.status === "none") {
-					setLoadStatus("ready");
-					return;
-				}
-
-				if (preferenceResult.status === "error") {
-					setLoadStatus("error");
-					setLoadMessage(preferenceResult.message);
-					return;
-				}
-
-				setLoadedPreferences(preferenceResult.preferences);
-				setLoadStatus("ready");
-			} catch (error: unknown) {
-				if (ignoreStaleLoad) return;
-
-				console.error("Failed to load promo brief:", error);
-
-				setLoadStatus("error");
-				setLoadMessage("Could not load the promo brief.");
-			}
-		}
-
-		loadInitialData();
-
-		return () => {
-			ignoreStaleLoad = true;
-		};
-	}, [eventId]);
-
+function defaultForm(): EventPromotionPreferenceForm {
 	return {
-		eventInformation,
-		loadedPreferences,
-		loadStatus,
-		loadMessage,
+		promoDate: new Date().toISOString().slice(0, 10),
+		audience: DEFAULT_AUDIENCE,
+		purpose: DEFAULT_PURPOSE,
+		tone: DEFAULT_TONE,
+		callToAction: "",
 	};
 }
 
+function trimPreferences(
+	form: Readonly<EventPromotionPreferenceForm>,
+): EventPromotionPreferenceForm {
+	return {
+		promoDate: form.promoDate,
+		audience: form.audience,
+		purpose: form.purpose.trim(),
+		tone: form.tone.trim(),
+		callToAction: form.callToAction.trim(),
+	};
+}
+
+function isSameBrief(
+	form: Readonly<EventPromotionPreferenceForm>,
+	saved: Readonly<EventPromotionPreferenceForm>,
+) {
+	return (
+		form.promoDate === saved.promoDate &&
+		form.audience === saved.audience &&
+		form.purpose === saved.purpose &&
+		form.tone === saved.tone &&
+		form.callToAction === saved.callToAction
+	);
+}
+
+function revisionsLeftLabel(count: RevisionsRemaining) {
+	return count === 1 ? "1 revision left" : `${count} revisions left`;
+}
+
+async function loadPromotionPage(eventId: string): Promise<LoadState> {
+	if (!isUuid(eventId)) return { status: "not_found" };
+
+	const eventRequest = fetchEventInformation(eventId);
+	// Settled here so a failure in these requests cannot hide the event result.
+	const promotionRequests = Promise.allSettled([
+		fetchPreferences(eventId),
+		fetchPromotions(eventId),
+	]);
+
+	const eventResult = await eventRequest;
+	switch (eventResult.status) {
+		case "unauthorized":
+		case "not_found":
+			return eventResult;
+		case "error":
+			return { ...eventResult, eventInformation: null };
+		case "loaded":
+			break;
+	}
+	const { eventInformation } = eventResult;
+
+	const [preferenceOutcome, promotionsOutcome] = await promotionRequests;
+	if (preferenceOutcome.status === "rejected") throw preferenceOutcome.reason;
+	if (promotionsOutcome.status === "rejected") throw promotionsOutcome.reason;
+	const preferenceResult = preferenceOutcome.value;
+	const promotionsResult = promotionsOutcome.value;
+
+	if (
+		preferenceResult.status === "unauthorized" ||
+		promotionsResult.status === "unauthorized"
+	) {
+		return { status: "unauthorized" };
+	}
+	if (preferenceResult.status === "error") {
+		return { ...preferenceResult, eventInformation };
+	}
+	if (promotionsResult.status === "error") {
+		return { ...promotionsResult, eventInformation };
+	}
+
+	return {
+		status: "ready",
+		eventInformation,
+		preferences:
+			preferenceResult.status === "loaded"
+				? preferenceResult.preferences
+				: null,
+		latestPromotion: promotionsResult.promotions[0] ?? null,
+	};
+}
+
+function usePromotionPage(eventId: string) {
+	const [loadState, setLoadState] = useState<LoadState>({ status: "loading" });
+
+	useEffect(() => {
+		let isStale = false;
+		setLoadState({ status: "loading" });
+
+		loadPromotionPage(eventId)
+			.catch((error: unknown): LoadState => {
+				console.error("Failed to load promo brief:", error);
+				return {
+					status: "error",
+					message: "Could not load the promo brief.",
+					eventInformation: null,
+				};
+			})
+			.then((next) => {
+				if (!isStale) setLoadState(next);
+			});
+
+		return () => {
+			isStale = true;
+		};
+	}, [eventId]);
+
+	return { loadState };
+}
+
+type RetryButtonProps = Readonly<{
+	isDisabled: boolean;
+	onClick: () => void;
+}>;
+
+function RetryButton({ isDisabled, onClick }: RetryButtonProps) {
+	return (
+		<button
+			type="button"
+			disabled={isDisabled}
+			onClick={onClick}
+			className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg disabled:opacity-60"
+		>
+			Retry
+		</button>
+	);
+}
+
+type PromoteContainerProps = Readonly<{
+	eventId: string;
+}>;
+
 export function PromotePage() {
 	const { eventId = "" } = useParams();
-	const { eventInformation, loadedPreferences, loadStatus, loadMessage } =
-		usePromoBrief(eventId);
+	// Remounting per event drops the previous event's draft and pending actions.
+	return <PromoteContainer key={eventId} eventId={eventId} />;
+}
+
+function PromoteContainer({ eventId }: PromoteContainerProps) {
+	const { loadState } = usePromotionPage(eventId);
 	const [form, setForm] = useState<EventPromotionPreferenceForm>(defaultForm);
+	const [savedBrief, setSavedBrief] =
+		useState<EventPromotionPreferenceForm | null>(null);
 	// Bumped only when a saved brief replaces the form, so the dropdowns remount
 	// and re-read each string. Edits keep the same key and preserve an Other draft.
 	const [formRevision, setFormRevision] = useState(0);
-	const [saveState, setSaveState] = useState<
-		"idle" | "saving" | "saved" | "error"
-	>("idle");
-	const [saveMessage, setSaveMessage] = useState<string | null>(null);
+	const [saveState, setSaveState] = useState<SaveState>(IDLE);
 	const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-	const [generateState, setGenerateState] = useState<
-		"idle" | "generating" | "error"
-	>("idle");
-	const [generateMessage, setGenerateMessage] = useState<string | null>(null);
+	const [generateState, setGenerateState] = useState<GenerateState>(IDLE);
 	const [draft, setDraft] = useState<PromoDraft | null>(null);
 	const [revisionsRemaining, setRevisionsRemaining] =
 		useState<RevisionsRemaining>(MAX_REVISIONS);
 	const [revisionInstruction, setRevisionInstruction] = useState("");
-	const [reviseState, setReviseState] = useState<"idle" | "revising" | "error">(
-		"idle",
-	);
-	const [reviseMessage, setReviseMessage] = useState<string | null>(null);
-	const [needsAuth, setNeedsAuth] = useState(loadStatus === "unauthorized");
+	const [reviseState, setReviseState] = useState<ReviseState>(IDLE);
+	const [sendState, setSendState] = useState<SendState>(IDLE);
+	const [hasLostSession, setHasLostSession] = useState(false);
 
-	function applyEventPromotionPreferencesToForm(
-		preferences: EventPromotionPreferenceForm,
+	function applyPreferencesToForm(
+		preferences: Readonly<EventPromotionPreferenceForm>,
 	) {
 		setForm(preferences);
+		setSavedBrief(preferences);
 		setFormRevision((revision) => revision + 1);
 	}
 
 	useEffect(() => {
-		if (loadStatus === "loading") {
-			setForm(defaultForm());
-			setFormRevision((revision) => revision + 1);
-		}
-		if (loadStatus === "unauthorized") setNeedsAuth(true);
-	}, [loadStatus]);
+		if (loadState.status !== "ready") return;
+		if (loadState.preferences) applyPreferencesToForm(loadState.preferences);
+		setDraft(loadState.latestPromotion);
+		setRevisionsRemaining(MAX_REVISIONS);
+	}, [loadState]);
 
-	useEffect(() => {
-		if (loadedPreferences) {
-			applyEventPromotionPreferencesToForm(loadedPreferences);
-		}
-	}, [loadedPreferences]);
+	const eventInformation =
+		loadState.status === "ready" || loadState.status === "error"
+			? loadState.eventInformation
+			: null;
+	const missingEventDetails =
+		loadState.status === "ready"
+			? getMissingEventDetails(loadState.eventInformation)
+			: [];
+	const isSaving = saveState.status === "saving";
+	const isGenerating = generateState.status === "generating";
+	const isRevising = reviseState.status === "revising";
+	const isSending = sendState.status === "sending";
+	const isDraftBusy = isGenerating || isRevising || isSending;
+	const isBusy = isDraftBusy || isSaving;
+	const isSent = Boolean(draft?.sentDate);
+	const canGenerate =
+		loadState.status === "ready" && missingEventDetails.length === 0 && !isBusy;
+	const canEditRevision = !isSent && !isDraftBusy && revisionsRemaining > 0;
+	const trimmedRevisionInstruction = revisionInstruction.trim();
+	const canRevise =
+		draft !== null && canEditRevision && trimmedRevisionInstruction !== "";
+	const canSend = draft !== null && !isSent && !isDraftBusy;
 
-	async function persistBrief(): Promise<boolean> {
-		if (!eventId) return false;
+	function updateForm(changes: Partial<EventPromotionPreferenceForm>) {
+		setForm((previous) => ({ ...previous, ...changes }));
+	}
 
-		const body: EventPromotionPreferenceForm = {
-			promoDate: form.promoDate,
-			audience: form.audience.trim(),
-			purpose: form.purpose.trim(),
-			tone: form.tone.trim(),
-			callToAction: form.callToAction.trim(),
-		};
+	async function saveBrief(): Promise<boolean> {
+		const preferences = trimPreferences(form);
 
-		const formErrors: Record<string, string> = {};
-		if (!body.callToAction) formErrors.callToAction = "Required";
-		if (!body.audience) formErrors.audience = "Required";
-		if (!body.purpose) formErrors.purpose = "Required";
-		if (!body.tone) formErrors.tone = "Required";
-		if (!body.promoDate) formErrors.promoDate = "Required";
+		const formErrors = Object.fromEntries(
+			Object.entries(preferences)
+				.filter(([, value]) => !value)
+				.map(([field]) => [field, "Required"]),
+		);
 		if (Object.keys(formErrors).length > 0) {
 			setFieldErrors(formErrors);
-			setSaveState("error");
-			setSaveMessage("Fix the highlighted fields.");
+			setSaveState({ status: "error", message: "Fix the highlighted fields." });
 			return false;
 		}
 
 		setFieldErrors({});
-		setSaveState("saving");
-		setSaveMessage(null);
+		setSaveState({ status: "saving" });
 
 		try {
-			const saveResult = await savePreferences(eventId, body);
-
-			if (saveResult.status === "unauthorized") {
-				setNeedsAuth(true);
-				return false;
+			const result = await savePreferences({ eventId, preferences });
+			switch (result.status) {
+				case "unauthorized":
+					setHasLostSession(true);
+					return false;
+				case "invalid":
+					setFieldErrors(result.fields);
+					setSaveState({ status: "error", message: result.message });
+					return false;
+				case "error":
+					setSaveState({ status: "error", message: result.message });
+					return false;
+				case "saved":
+					applyPreferencesToForm(result.preferences);
+					setSaveState({ status: "saved", message: "Brief saved." });
+					return true;
 			}
-
-			if (saveResult.status === "invalid") {
-				setFieldErrors(saveResult.fields);
-				setSaveState("error");
-				setSaveMessage(saveResult.message);
-				return false;
-			}
-
-			if (saveResult.status === "error") {
-				setSaveState("error");
-				setSaveMessage(saveResult.message);
-				return false;
-			}
-
-			applyEventPromotionPreferencesToForm(saveResult.preferences);
-			setSaveState("saved");
-			setSaveMessage("Brief saved.");
-			return true;
 		} catch {
-			setSaveState("error");
-			setSaveMessage("Could not save the promo brief.");
+			setSaveState({
+				status: "error",
+				message: "Could not save the promo brief.",
+			});
 			return false;
 		}
 	}
 
-	async function onSave(e: React.FormEvent) {
-		e.preventDefault();
-		await persistBrief();
+	async function handleSave(event: FormEvent) {
+		event.preventDefault();
+		await saveBrief();
 	}
 
-	const eventDisplayName = eventInformation?.name ?? "Event";
-	const missingEventDetails = getMissingEventDetails(eventInformation);
-	const draftBusy =
-		generateState === "generating" || reviseState === "revising";
+	async function handleGenerate() {
+		if (!canGenerate) return;
 
-	const generateBlocked =
-		loadStatus !== "ready" ||
-		missingEventDetails.length > 0 ||
-		draftBusy ||
-		saveState === "saving";
-
-	const trimmedRevisionInstruction = revisionInstruction.trim();
-	const revisionBlocked =
-		!draft ||
-		!trimmedRevisionInstruction ||
-		draftBusy ||
-		revisionsRemaining <= 0;
-
-	function revisionsLeftLabel(count: RevisionsRemaining) {
-		return count === 1 ? "1 revision left" : `${count} revisions left`;
-	}
-
-	async function onGenerate() {
-		if (!eventId || generateBlocked) return;
-
-		setGenerateState("generating");
-		setGenerateMessage(null);
-		setDraft(null);
-		setReviseState("idle");
-		setReviseMessage(null);
+		setGenerateState({ status: "generating" });
+		setReviseState(IDLE);
+		setSendState(IDLE);
 
 		try {
-			const saved = await persistBrief();
-			if (!saved) {
-				setGenerateState("error");
-				setGenerateMessage("Save the brief before generating.");
+			const isBriefUnchanged =
+				savedBrief !== null && isSameBrief(trimPreferences(form), savedBrief);
+			if (isBriefUnchanged) {
+				setFieldErrors({});
+				if (saveState.status === "error") setSaveState(IDLE);
+			}
+			const isSaved = isBriefUnchanged || (await saveBrief());
+			if (!isSaved) {
+				setGenerateState({
+					status: "error",
+					message: "Save the brief before generating.",
+				});
 				return;
 			}
 
 			const result = await generatePromotion(eventId);
-
-			if (result.status === "unauthorized") {
-				setNeedsAuth(true);
-				return;
+			switch (result.status) {
+				case "unauthorized":
+					setHasLostSession(true);
+					return;
+				case "missing": {
+					const labels = Object.keys(result.fields).map(eventDetailLabel);
+					setGenerateState({
+						status: "error",
+						message:
+							labels.length > 0
+								? missingEventDetailsMessage(labels)
+								: result.message,
+					});
+					return;
+				}
+				case "error":
+					setGenerateState({ status: "error", message: result.message });
+					return;
+				case "generated":
+					setDraft(result.draft);
+					setRevisionsRemaining(MAX_REVISIONS);
+					setRevisionInstruction("");
+					setGenerateState(IDLE);
+					return;
 			}
-
-			if (result.status === "missing") {
-				setGenerateState("error");
-				const labels = Object.keys(result.fields).map(
-					(field) =>
-						REQUIRED_EVENT_DETAIL_LABELS[
-							field as keyof typeof REQUIRED_EVENT_DETAIL_LABELS
-						] ?? field,
-				);
-				setGenerateMessage(
-					labels.length > 0
-						? missingEventDetailsMessage(labels)
-						: result.message,
-				);
-				return;
-			}
-
-			if (result.status === "error") {
-				setGenerateState("error");
-				setGenerateMessage(result.message);
-				return;
-			}
-
-			setDraft(result.draft);
-			setRevisionsRemaining(MAX_REVISIONS);
-			setRevisionInstruction("");
-			setGenerateState("idle");
 		} catch {
-			setGenerateState("error");
-			setGenerateMessage("Could not generate the promotion draft. Retry.");
+			setGenerateState({
+				status: "error",
+				message: "Could not generate the promotion draft. Retry.",
+			});
 		}
 	}
 
-	async function onRevise() {
-		if (!eventId || !draft || revisionBlocked) return;
+	async function handleRevise() {
+		if (!draft || !canRevise) return;
 
-		setReviseState("revising");
-		setReviseMessage(null);
+		setReviseState({ status: "revising" });
+		setSendState(IDLE);
 
 		try {
-			const result = await revisePromotion(eventId, {
-				draft,
-				revisionInstruction: trimmedRevisionInstruction,
-				revisionsRemaining,
+			const result = await revisePromotion({
+				eventId,
+				promotionId: draft.id,
+				revision: {
+					revisionInstruction: trimmedRevisionInstruction,
+					revisionsRemaining,
+				},
 			});
-
-			if (result.status === "unauthorized") {
-				setNeedsAuth(true);
-				return;
+			switch (result.status) {
+				case "unauthorized":
+					setHasLostSession(true);
+					return;
+				case "not_allowed":
+					setRevisionsRemaining(0);
+					setReviseState({ status: "conflict", message: result.message });
+					return;
+				case "conflict":
+					setReviseState({ status: "conflict", message: result.message });
+					return;
+				case "error":
+					setReviseState({ status: "error", message: result.message });
+					return;
+				case "revised":
+					setDraft(result.draft);
+					setRevisionsRemaining(NEXT_REVISIONS_REMAINING[revisionsRemaining]);
+					setReviseState(IDLE);
+					return;
 			}
-
-			if (result.status === "not_allowed") {
-				setRevisionsRemaining(0);
-				setReviseState("error");
-				setReviseMessage(result.message);
-				return;
-			}
-
-			if (result.status === "missing" || result.status === "error") {
-				setReviseState("error");
-				setReviseMessage(result.message);
-				return;
-			}
-
-			setDraft(result.draft);
-			setRevisionsRemaining((revisionsRemaining - 1) as RevisionsRemaining);
-			setReviseState("idle");
 		} catch {
-			setReviseState("error");
-			setReviseMessage("Could not revise the promotion draft. Retry.");
+			setReviseState({
+				status: "error",
+				message: "Could not revise the promotion draft. Retry.",
+			});
 		}
 	}
 
-	if (needsAuth || loadStatus === "unauthorized") {
+	async function handleMarkSent() {
+		if (!draft || !canSend) return;
+
+		setSendState({ status: "sending" });
+		setReviseState(IDLE);
+
+		try {
+			const result = await sendPromotion({ eventId, promotionId: draft.id });
+			switch (result.status) {
+				case "unauthorized":
+					setHasLostSession(true);
+					return;
+				case "conflict":
+					setSendState({ status: "conflict", message: result.message });
+					return;
+				case "error":
+					setSendState({ status: "error", message: result.message });
+					return;
+				case "sent":
+					setDraft(result.promotion);
+					setSendState(IDLE);
+					return;
+			}
+		} catch {
+			setSendState({
+				status: "error",
+				message: "Could not mark the promotion as sent.",
+			});
+		}
+	}
+
+	if (hasLostSession || loadState.status === "unauthorized") {
 		return (
 			<section>
 				<h1>Promote</h1>
@@ -395,7 +510,7 @@ export function PromotePage() {
 		);
 	}
 
-	if (loadStatus === "error" && loadMessage === "Event not found") {
+	if (loadState.status === "not_found") {
 		return (
 			<section>
 				<h1>Promote</h1>
@@ -413,70 +528,64 @@ export function PromotePage() {
 							← Back to event
 						</Link>
 					</p>
-					<h1 className="mb-0">Promote · {eventDisplayName}</h1>
+					<h1 className="mb-0">
+						Promote · {eventInformation?.name ?? "Event"}
+					</h1>
 				</div>
 			</div>
 
 			<div className="grid gap-6 lg:grid-cols-2">
 				<div className="grid gap-6">
 					<form
-						onSubmit={onSave}
+						onSubmit={handleSave}
 						className="rounded border border-line bg-surface p-4"
 						noValidate
 					>
 						<h2 className="mt-0">Brief</h2>
 
-						{loadStatus === "loading" && (
+						{loadState.status === "loading" && (
 							<p className="text-muted">Loading brief…</p>
 						)}
-						{loadMessage && (
-							<p
-								className={
-									loadStatus === "error" ? "text-accent" : "text-muted"
-								}
-								role="status"
-							>
-								{loadMessage}
+						{loadState.status === "error" && (
+							<p className="text-accent" role="status">
+								{loadState.message}
 							</p>
 						)}
 
 						<Dropdown
-							key={`audience-${formRevision}`}
+							variant="presets"
 							label="Audience"
-							required
+							isRequired
 							presets={PROMO_AUDIENCES}
-							otherOption={OTHER_OPTION}
-							initialValue={form.audience}
-							onChange={(audience) =>
-								setForm((prev) => ({ ...prev, audience }))
-							}
-							error={fieldErrors.audience}
-							customLabel="Custom audience"
-							placeholder="Describe the audience"
+							value={form.audience}
+							onChange={(audience) => updateForm({ audience })}
+							error={fieldErrors.audience ?? null}
 						/>
 
 						<Dropdown
 							key={`purpose-${formRevision}`}
+							variant="other"
 							label="Purpose"
-							required
+							isRequired
 							presets={PROMO_PURPOSES}
 							otherOption={OTHER_OPTION}
 							initialValue={form.purpose}
-							onChange={(purpose) => setForm((prev) => ({ ...prev, purpose }))}
-							error={fieldErrors.purpose}
+							onChange={(purpose) => updateForm({ purpose })}
+							error={fieldErrors.purpose ?? null}
 							customLabel="Custom purpose"
 							placeholder="Describe the purpose"
 						/>
 
 						<Dropdown
 							key={`tone-${formRevision}`}
+							variant="other"
 							label="Tone"
-							required
+							isRequired
 							presets={PROMO_TONES}
 							otherOption={OTHER_OPTION}
 							initialValue={form.tone}
-							onChange={(tone) => setForm((prev) => ({ ...prev, tone }))}
-							error={fieldErrors.tone}
+							onChange={(tone) => updateForm({ tone })}
+							error={fieldErrors.tone ?? null}
 							customLabel="Custom tone"
 							placeholder="Describe the tone"
 						/>
@@ -488,11 +597,8 @@ export function PromotePage() {
 							<input
 								className="w-full rounded border border-line bg-bg px-3 py-2"
 								value={form.callToAction}
-								onChange={(e) =>
-									setForm((prev) => ({
-										...prev,
-										callToAction: e.target.value,
-									}))
+								onChange={(event) =>
+									updateForm({ callToAction: event.target.value })
 								}
 								aria-invalid={Boolean(fieldErrors.callToAction)}
 								required
@@ -512,8 +618,8 @@ export function PromotePage() {
 								type="date"
 								className="w-full rounded border border-line bg-bg px-3 py-2"
 								value={form.promoDate}
-								onChange={(e) =>
-									setForm((prev) => ({ ...prev, promoDate: e.target.value }))
+								onChange={(event) =>
+									updateForm({ promoDate: event.target.value })
 								}
 								aria-invalid={Boolean(fieldErrors.promoDate)}
 								required
@@ -528,21 +634,21 @@ export function PromotePage() {
 						<div className="flex flex-wrap items-center gap-3">
 							<button
 								type="submit"
-								disabled={saveState === "saving" || draftBusy}
+								disabled={isBusy}
 								className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
 							>
-								{saveState === "saving" ? "Saving…" : "Save brief"}
+								{isSaving ? "Saving…" : "Save brief"}
 							</button>
 							<button
 								type="button"
-								disabled={generateBlocked}
-								onClick={() => void onGenerate()}
+								disabled={!canGenerate}
+								onClick={() => void handleGenerate()}
 								className="rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 							>
-								{generateState === "generating" ? "Generating…" : "Generate"}
+								{isGenerating ? "Generating…" : "Generate"}
 							</button>
 						</div>
-						{missingEventDetails.length > 0 && loadStatus === "ready" && (
+						{missingEventDetails.length > 0 && (
 							<p className="mb-0 mt-3 text-accent" role="status">
 								{missingEventDetailsMessage(missingEventDetails)}{" "}
 								{hasStarted(eventInformation?.startsAt) ? (
@@ -552,31 +658,28 @@ export function PromotePage() {
 								)}
 							</p>
 						)}
-						{generateState === "generating" && (
+						{isGenerating && (
 							<p className="mb-0 mt-3 text-muted" role="status">
 								Generating promotion draft…
 							</p>
 						)}
-						{generateMessage && generateState === "error" && (
+						{generateState.status === "error" && (
 							<p className="mb-0 mt-3 text-accent" role="status">
-								{generateMessage}{" "}
-								<button
-									type="button"
-									onClick={() => void onGenerate()}
-									className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
-								>
-									Retry
-								</button>
+								{generateState.message}{" "}
+								<RetryButton
+									isDisabled={isBusy}
+									onClick={() => void handleGenerate()}
+								/>
 							</p>
 						)}
-						{saveMessage && (
+						{(saveState.status === "saved" || saveState.status === "error") && (
 							<p
 								className={`mb-0 mt-3 ${
-									saveState === "error" ? "text-accent" : "text-muted"
+									saveState.status === "error" ? "text-accent" : "text-muted"
 								}`}
 								role="status"
 							>
-								{saveMessage}
+								{saveState.message}
 							</p>
 						)}
 					</form>
@@ -630,7 +733,7 @@ export function PromotePage() {
 
 				<aside className="rounded border border-line bg-surface p-4">
 					<h2 className="mt-0">Promotion</h2>
-					{draft ? (
+					{draft && !isGenerating ? (
 						<>
 							<dl className="m-0 grid gap-4">
 								<div>
@@ -652,9 +755,17 @@ export function PromotePage() {
 							</dl>
 
 							<div className="mt-6 grid gap-3">
-								<p className="mb-0 text-sm text-muted" role="status">
-									{revisionsLeftLabel(revisionsRemaining)}
-								</p>
+								{draft.sentDate ? (
+									<p className="mb-0 text-sm text-muted" role="status">
+										Marked as sent on {formatSentStamp(draft.sentDate)}.
+										Generate again to start another wave.
+									</p>
+								) : (
+									<p className="mb-0 text-sm text-muted" role="status">
+										{revisionsLeftLabel(revisionsRemaining)}. Copy this email
+										yourself, then mark it as sent. We do not send mail.
+									</p>
+								)}
 								<div>
 									<label
 										htmlFor="revision-instructions"
@@ -670,16 +781,18 @@ export function PromotePage() {
 											maxLength={500}
 											placeholder="Make it shorter and friendlier"
 											value={revisionInstruction}
-											onChange={(e) => setRevisionInstruction(e.target.value)}
-											disabled={draftBusy || revisionsRemaining <= 0}
+											onChange={(event) =>
+												setRevisionInstruction(event.target.value)
+											}
+											disabled={!canEditRevision}
 										/>
 										<button
 											type="button"
-											disabled={revisionBlocked}
-											onClick={() => void onRevise()}
+											disabled={!canRevise}
+											onClick={() => void handleRevise()}
 											className="shrink-0 rounded border border-line px-4 py-2 font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 										>
-											{reviseState === "revising" ? "Improving…" : "Improve"}
+											{isRevising ? "Improving…" : "Improve"}
 										</button>
 									</div>
 								</div>
@@ -687,7 +800,7 @@ export function PromotePage() {
 									<button
 										type="button"
 										onClick={() => setRevisionInstruction("Shorter")}
-										disabled={draftBusy || revisionsRemaining <= 0}
+										disabled={!canEditRevision}
 										className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 									>
 										Shorter
@@ -695,29 +808,58 @@ export function PromotePage() {
 									<button
 										type="button"
 										onClick={() => setRevisionInstruction("Friendlier")}
-										disabled={draftBusy || revisionsRemaining <= 0}
+										disabled={!canEditRevision}
 										className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg hover:opacity-90 disabled:opacity-60"
 									>
 										Friendlier
 									</button>
 								</div>
-								{reviseState === "revising" && (
+								<div className="flex flex-wrap items-center gap-3">
+									<button
+										type="button"
+										disabled={!canSend}
+										onClick={() => void handleMarkSent()}
+										className="rounded bg-primary px-4 py-2 font-semibold text-primary-fg hover:opacity-90 disabled:opacity-60"
+									>
+										{isSending ? "Marking as sent…" : "Mark as sent"}
+									</button>
+								</div>
+								{isSending && (
+									<p className="mb-0 text-muted" role="status">
+										Marking this promotion as sent…
+									</p>
+								)}
+								{sendState.status === "conflict" && (
+									<p className="mb-0 text-accent" role="status">
+										{sendState.message}
+									</p>
+								)}
+								{sendState.status === "error" && (
+									<p className="mb-0 text-accent" role="status">
+										{sendState.message}{" "}
+										<RetryButton
+											isDisabled={isBusy}
+											onClick={() => void handleMarkSent()}
+										/>
+									</p>
+								)}
+								{isRevising && (
 									<p className="mb-0 text-muted" role="status">
 										Improving promotion draft…
 									</p>
 								)}
-								{reviseMessage && reviseState === "error" && (
+								{reviseState.status === "conflict" && (
 									<p className="mb-0 text-accent" role="status">
-										{reviseMessage}{" "}
-										{!revisionBlocked && (
-											<button
-												type="button"
-												onClick={() => void onRevise()}
-												className="rounded border border-line px-3 py-1 text-sm font-semibold text-fg"
-											>
-												Retry
-											</button>
-										)}
+										{reviseState.message}
+									</p>
+								)}
+								{reviseState.status === "error" && (
+									<p className="mb-0 text-accent" role="status">
+										{reviseState.message}{" "}
+										<RetryButton
+											isDisabled={isBusy || !canRevise}
+											onClick={() => void handleRevise()}
+										/>
 									</p>
 								)}
 							</div>

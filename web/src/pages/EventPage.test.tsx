@@ -75,6 +75,7 @@ const ada = {
 	name: "Ada Lovelace",
 	email: null,
 	source: "email",
+	segment: null,
 	checkedInAt: null,
 };
 const sam = {
@@ -82,6 +83,7 @@ const sam = {
 	name: "Sam Okoro",
 	email: null,
 	source: null,
+	segment: null,
 	checkedInAt: "2026-12-10T18:42:00+00:00",
 };
 
@@ -108,7 +110,8 @@ describe("event page attendees", () => {
 		expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
 		expect(screen.getByText("Sam Okoro")).toBeTruthy();
 		expect(screen.getByText("K7Q2MX")).toBeTruthy();
-		expect(screen.getByText("unknown")).toBeTruthy();
+		expect(screen.getByText("Email")).toBeTruthy();
+		expect(screen.getByText("Unknown")).toBeTruthy();
 		expect(screen.getByRole("heading", { name: "Spring Meetup" })).toBeTruthy();
 		expect(
 			screen.getByRole("link", { name: "Promote" }).getAttribute("href"),
@@ -116,6 +119,9 @@ describe("event page attendees", () => {
 		expect(
 			screen.getByRole("link", { name: "Edit event" }).getAttribute("href"),
 		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/edit");
+		expect(
+			screen.getByRole("link", { name: "View results" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/results");
 		expect(
 			screen.getByRole("heading", {
 				name: "Attendees (2) · 1 checked in",
@@ -140,58 +146,52 @@ describe("event page attendees", () => {
 		expect(await screen.findByText("No attendees yet.")).toBeTruthy();
 	});
 
-	it("searches by name as the organizer types", async () => {
+	it("should filter the loaded attendees when searching by name", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
-		api.list.mockImplementation(() => reply([sam]));
+
 		fireEvent.change(screen.getByLabelText(/search name/i), {
-			target: { value: "okoro" },
+			target: { value: "OKORO" },
 		});
-		await waitFor(() => expect(screen.queryByText("Ada Lovelace")).toBeNull());
+
+		expect(screen.queryByText("Ada Lovelace")).toBeNull();
 		expect(screen.getByText("Sam Okoro")).toBeTruthy();
-		expect(api.list).toHaveBeenLastCalledWith(
-			{
-				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-				query: { name: "okoro" },
-			},
-			{ headers: { Authorization: "Bearer test-token" } },
-		);
+		expect(
+			screen.getByRole("heading", { name: "Attendees (1) · 1 checked in" }),
+		).toBeTruthy();
+		expect(api.list).toHaveBeenCalledOnce();
 	});
 
-	it("also searches by registration ID when the text looks like one", async () => {
+	it("should find an attendee when searching by registration ID", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
-		api.list.mockImplementation(({ query }) =>
-			reply(query.registrationId ? [ada] : []),
-		);
+
 		fireEvent.change(screen.getByLabelText(/search name/i), {
 			target: { value: "k7q2mx" },
 		});
-		await waitFor(() => expect(screen.queryByText("Sam Okoro")).toBeNull());
+
+		expect(screen.queryByText("Sam Okoro")).toBeNull();
 		expect(screen.getByText("Ada Lovelace")).toBeTruthy();
-		expect(api.list).toHaveBeenCalledWith(
-			{
-				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-				query: { registrationId: "k7q2mx" },
-			},
-			{ headers: { Authorization: "Bearer test-token" } },
-		);
+		expect(api.list).toHaveBeenCalledOnce();
 	});
 
-	it("says so when a search finds nobody", async () => {
+	it("should say no attendees match when a search finds nobody", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
-		api.list.mockImplementation(() => reply([]));
+
 		fireEvent.change(screen.getByLabelText(/search name/i), {
-			target: { value: "zzz" },
+			target: { value: "k7q" },
 		});
-		expect(await screen.findByText("No attendees match.")).toBeTruthy();
+
+		expect(screen.getByText("No attendees match.")).toBeTruthy();
 	});
 
-	it("adds an attendee and refreshes the list", async () => {
+	it("should add the saved attendee to the list when the form is submitted", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
-		api.create.mockImplementation(() => reply({ ...sam, name: "Lee Chen" }));
+		api.create.mockImplementation(() =>
+			reply({ ...sam, registrationId: "H2N8RV", name: "Lee Chen" }),
+		);
 		fireEvent.click(screen.getByRole("button", { name: "+ Attendee" }));
 		fireEvent.change(screen.getByLabelText(/^Name/), {
 			target: { value: " Lee Chen " },
@@ -199,16 +199,22 @@ describe("event page attendees", () => {
 		fireEvent.change(screen.getByLabelText(/hear about/i), {
 			target: { value: "social" },
 		});
-		api.list.mockImplementation(() =>
-			reply([ada, sam, { ...sam, registrationId: "H2N8RV", name: "Lee Chen" }]),
-		);
+		fireEvent.change(screen.getByLabelText(/^Audience$/), {
+			target: { value: "Working Professionals" },
+		});
 		fireEvent.click(screen.getByRole("button", { name: "Add attendee" }));
 
 		expect(await screen.findByText("Lee Chen")).toBeTruthy();
+		expect(api.list).toHaveBeenCalledOnce();
 		expect(api.create).toHaveBeenCalledWith(
 			{
 				param: { eventId: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-				json: { name: "Lee Chen", email: undefined, source: "social" },
+				json: {
+					name: "Lee Chen",
+					email: undefined,
+					source: "social",
+					segment: "Working Professionals",
+				},
 			},
 			{ headers: { Authorization: "Bearer test-token" } },
 		);
@@ -235,7 +241,7 @@ describe("event page attendees", () => {
 		expect(screen.getByText("Invalid request")).toBeTruthy();
 	});
 
-	it("edits an attendee and clears their source", async () => {
+	it("should update the attendee in the list when an edit is saved", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
 		api.update.mockImplementation(() => reply({ ...ada, name: "Ada King" }));
@@ -249,17 +255,18 @@ describe("event page attendees", () => {
 		fireEvent.change(screen.getByLabelText(/hear about/i), {
 			target: { value: "" },
 		});
-		api.list.mockImplementation(() => reply([{ ...ada, name: "Ada King" }]));
 		fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
 		expect(await screen.findByText("Ada King")).toBeTruthy();
+		expect(screen.queryByText("Ada Lovelace")).toBeNull();
+		expect(api.list).toHaveBeenCalledOnce();
 		expect(api.update).toHaveBeenCalledWith(
 			{
 				param: {
 					eventId: "16fd2706-8baf-433b-82eb-8c7fada847da",
 					registrationId: "K7Q2MX",
 				},
-				json: { name: "Ada King", email: null, source: null },
+				json: { name: "Ada King", email: null, source: null, segment: null },
 			},
 			{ headers: { Authorization: "Bearer test-token" } },
 		);
@@ -295,6 +302,9 @@ describe("event page attendees", () => {
 		await screen.findByText("Ada Lovelace");
 		expect(screen.queryByRole("link", { name: "Edit event" })).toBeNull();
 		expect(screen.getByRole("link", { name: "Promote" })).toBeTruthy();
+		expect(
+			screen.getByRole("link", { name: "View results" }).getAttribute("href"),
+		).toBe("/events/16fd2706-8baf-433b-82eb-8c7fada847da/results");
 		expect(
 			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
 				.disabled,
@@ -368,18 +378,18 @@ describe("event page attendees", () => {
 		).toBeNull();
 	});
 
-	it("checks an attendee in and refreshes the list", async () => {
+	it("should show the check-in time when an attendee is checked in", async () => {
 		renderPage();
 		await screen.findByText("Ada Lovelace");
-		api.checkIn.mockImplementation(() => reply({}));
-		api.list.mockImplementation(() =>
-			reply([{ ...ada, checkedInAt: "2026-12-10T19:05:00+00:00" }, sam]),
+		api.checkIn.mockImplementation(() =>
+			reply({ ...ada, checkedInAt: "2026-12-10T19:05:00+00:00" }),
 		);
 		fireEvent.click(
 			screen.getByRole("button", { name: "Check in Ada Lovelace" }),
 		);
 
 		expect(await screen.findByText("✓ 19:05")).toBeTruthy();
+		expect(api.list).toHaveBeenCalledOnce();
 		expect(api.checkIn).toHaveBeenCalledWith(
 			{
 				param: {
@@ -394,13 +404,10 @@ describe("event page attendees", () => {
 		);
 	});
 
-	it("undoes a check-in", async () => {
+	it("should offer check-in again when a check-in is undone", async () => {
 		renderPage();
 		await screen.findByText("Sam Okoro");
-		api.undo.mockImplementation(() => reply({}));
-		api.list.mockImplementation(() =>
-			reply([ada, { ...sam, checkedInAt: null }]),
-		);
+		api.undo.mockImplementation(() => reply({ ...sam, checkedInAt: null }));
 		fireEvent.click(
 			screen.getByRole("button", { name: "Undo check-in for Sam Okoro" }),
 		);
@@ -408,6 +415,7 @@ describe("event page attendees", () => {
 		expect(
 			await screen.findByRole("button", { name: "Check in Sam Okoro" }),
 		).toBeTruthy();
+		expect(api.list).toHaveBeenCalledOnce();
 		expect(api.undo).toHaveBeenCalledWith(
 			{
 				param: {
@@ -433,7 +441,7 @@ describe("event page attendees", () => {
 		).toBeTruthy();
 	});
 
-	it("completes an ended event with its revenue and locks the list", async () => {
+	it("should complete the event and lock the list when revenue is submitted", async () => {
 		api.getEvent.mockImplementation(() =>
 			reply({
 				...event,
@@ -453,10 +461,14 @@ describe("event page attendees", () => {
 		fireEvent.submit(screen.getByLabelText(/^Revenue/));
 
 		expect(await screen.findByText(/Revenue: 1250.50/)).toBeTruthy();
-		expect(api.complete).toHaveBeenCalledWith({
-			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-			json: { revenue: 1250.5 },
-		});
+		expect(api.list).toHaveBeenCalledOnce();
+		expect(api.complete).toHaveBeenCalledWith(
+			{
+				param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				json: { revenue: 1250.5 },
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 		expect(
 			(screen.getByRole("button", { name: "+ Attendee" }) as HTMLButtonElement)
 				.disabled,
@@ -497,6 +509,7 @@ describe("event page attendees", () => {
 		).toBeTruthy();
 		expect(screen.getByText(/No location yet/)).toBeTruthy();
 		expect(screen.queryByRole("link", { name: "Promote" })).toBeNull();
+		expect(screen.queryByRole("link", { name: "View results" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "+ Attendee" })).toBeNull();
 		expect(screen.queryByText("Ada Lovelace")).toBeNull();
 		expect(
@@ -528,7 +541,7 @@ describe("event page attendees", () => {
 		).toBeTruthy();
 	});
 
-	it("corrects the revenue of a completed event", async () => {
+	it("should correct the revenue when the event is completed", async () => {
 		api.getEvent.mockImplementation(() =>
 			reply({ ...event, status: "completed", revenue: 100 }),
 		);
@@ -547,10 +560,13 @@ describe("event page attendees", () => {
 		fireEvent.submit(screen.getByLabelText(/^Revenue/));
 
 		expect(await screen.findByText(/Revenue: 120.25/)).toBeTruthy();
-		expect(api.patchEvent).toHaveBeenCalledWith({
-			param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
-			json: { revenue: 120.25 },
-		});
+		expect(api.patchEvent).toHaveBeenCalledWith(
+			{
+				param: { id: "16fd2706-8baf-433b-82eb-8c7fada847da" },
+				json: { revenue: 120.25 },
+			},
+			{ headers: { Authorization: "Bearer test-token" } },
+		);
 	});
 
 	it("asks the user to sign in when loading the event returns 401", async () => {

@@ -1,20 +1,25 @@
 import Markdown from "react-markdown";
 
-const ALLOWED = ["p", "strong", "em", "ul", "ol", "li", "a", "br"] as const;
+const ALLOWED_ELEMENTS = [
+	"p",
+	"strong",
+	"em",
+	"ul",
+	"ol",
+	"li",
+	"a",
+	"br",
+] as const;
 
-/** Models sometimes emit the two characters `\` + `n` instead of a line break. */
-export function unescapePromoMarkdown(text: string) {
-	return text
-		.replace(/\\r\\n/g, "\n")
-		.replace(/\\n/g, "\n")
-		.replace(/\\r/g, "\n");
-}
+type PromoMarkdownProps = Readonly<{
+	children: string;
+}>;
 
-export function PromoMarkdown({ children }: { children: string }) {
+export function PromoMarkdown({ children }: PromoMarkdownProps) {
 	return (
 		<div className="space-y-2 leading-relaxed">
 			<Markdown
-				allowedElements={[...ALLOWED]}
+				allowedElements={[...ALLOWED_ELEMENTS]}
 				unwrapDisallowed
 				skipHtml
 				components={{
@@ -25,7 +30,7 @@ export function PromoMarkdown({ children }: { children: string }) {
 					),
 				}}
 			>
-				{unescapePromoMarkdown(children)}
+				{children}
 			</Markdown>
 		</div>
 	);

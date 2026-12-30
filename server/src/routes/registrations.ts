@@ -1,9 +1,12 @@
-import { type Context, Hono } from "hono";
+import { todayInTimeZone } from "@event-planner/event-rules";
+import type { Context } from "hono";
+import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { apiError } from "../lib/errors.js";
 import { validate } from "../lib/validate.js";
-import { type OrganizerEnv, requireOrganizer } from "../middleware/auth.js";
+import type { OrganizerEnv } from "../middleware/auth.js";
+import { requireOrganizer } from "../middleware/auth.js";
 import {
 	generateRegistrationId,
 	REGISTRATION_ID_PATTERN,
@@ -77,28 +80,24 @@ export const registrationsRoute = new Hono()
 			if (!eventId.success) {
 				return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
 			}
-			const event = await c.var.db
-				.from("events")
-				.select("id")
-				.eq("id", eventId.data)
-				.maybeSingle();
-			if (event.error) throw new Error(`Reading event: ${event.error.message}`);
-			if (!event.data) return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
-
 			const { name, registrationId } = c.req.valid("query");
 			let query = c.var.db
-				.from("registrations")
-				.select("*")
-				.eq("event_id", eventId.data)
-				.order("created_at");
-			if (name) query = query.ilike("name", likePattern(name));
+				.from("events")
+				.select("id, registrations(*)")
+				.eq("id", eventId.data)
+				.order("created_at", { referencedTable: "registrations" });
+			if (name) query = query.ilike("registrations.name", likePattern(name));
 			if (registrationId) {
-				query = query.eq("registration_id", registrationId.toUpperCase());
+				query = query.eq(
+					"registrations.registration_id",
+					registrationId.toUpperCase(),
+				);
 			}
 
-			const { data, error } = await query;
+			const { data: event, error } = await query.maybeSingle();
 			if (error) throw new Error(`Listing attendees: ${error.message}`);
-			return c.json(data.map(toRegistration), 200);
+			if (!event) return apiError(c, 404, "not_found", EVENT_NOT_FOUND);
+			return c.json(event.registrations.map(toRegistration), 200);
 		},
 	)
 	// POST /api/events/:eventId/registrations
@@ -113,7 +112,7 @@ export const registrationsRoute = new Hono()
 			}
 			const event = await c.var.db
 				.from("events")
-				.select("status")
+				.select("status, timezone")
 				.eq("id", eventId.data)
 				.maybeSingle();
 			if (event.error) throw new Error(`Reading event: ${event.error.message}`);
@@ -122,11 +121,19 @@ export const registrationsRoute = new Hono()
 			if (locked) return apiError(c, 409, "conflict", locked);
 
 			const body = c.req.valid("json");
+			const date = todayInTimeZone(event.data.timezone);
 			// A code that is already taken in this event is retried with a new one.
 			for (let attempt = 0; attempt < MAX_ID_ATTEMPTS; attempt++) {
 				const { data, error } = await c.var.db
 					.from("registrations")
-					.insert(toRow(body, eventId.data, generateRegistrationId()))
+					.insert(
+						toRow({
+							registration: body,
+							eventId: eventId.data,
+							registrationId: generateRegistrationId(),
+							date,
+						}),
+					)
 					.select()
 					.single();
 				if (!error) return c.json(toRegistration(data), 201);
