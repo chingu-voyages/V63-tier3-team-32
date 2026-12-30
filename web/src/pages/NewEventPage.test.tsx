@@ -238,7 +238,7 @@ describe("new event page", () => {
 		expect(api.publish).not.toHaveBeenCalled();
 	});
 
-	it("creates then publishes, and never publishes without an id", async () => {
+	it("should publish the created event with an empty body when publishing", async () => {
 		const router = renderPage();
 		fillRequired();
 		publish();
@@ -246,16 +246,13 @@ describe("new event page", () => {
 		await waitFor(() =>
 			expect(router.state.location.pathname).toBe("/events/evt-9"),
 		);
-		expect(api.create).toHaveBeenCalled();
+		expect(api.create.mock.calls[0]?.[0].json).toMatchObject({
+			name: "Spring Meetup",
+			location: "Library hall",
+			registrationLink: "https://example.com/register",
+		});
 		expect(api.publish).toHaveBeenCalledWith(
-			{
-				param: { id: "evt-9" },
-				json: expect.objectContaining({
-					name: "Spring Meetup",
-					location: "Library hall",
-					registrationLink: "https://example.com/register",
-				}),
-			},
+			{ param: { id: "evt-9" }, json: {} },
 			{ headers: { Authorization: "Bearer test-token" } },
 		);
 	});
