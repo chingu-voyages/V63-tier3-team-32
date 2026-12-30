@@ -40,6 +40,7 @@ topic, majority vote).
 | 30 | 2026-12-05 | Publishing and editing events (extends row 18) | — | `PATCH` with `status: upcoming` publishes a draft and needs start, end and location. Published events cannot clear their end. Completed events stay editable | Matches the database rule for leaving draft (#55) |
 | 31 | 2026-12-23 | Editing after an event starts (supersedes the editing part of row 30) | Keep completed events editable · lock details once the event starts | Event details cannot be changed once the event has started, or once it is completed. Attendees, check-in, completion and revenue are unchanged. A new or changed start must be later than now | Stops changes after the event is under way. Announcements can come later |
 | 32 | 2026-12-23 | Venue for online events | Any text · require a link | The location of an online event must be a valid `http(s)` link with no other text. In-person and hybrid events accept any text | Attendees of an online event need somewhere to join |
+| 33 | 2026-12-24 | Event create, update and publish (supersedes the publishing part of row 30) | `PATCH` with `status: upcoming` · `POST /events` that upserts · separate create, update and publish | `POST /events` creates a draft. `PATCH /events/{eventId}` updates an existing id and does not change status. Publish is `POST /events/{eventId}/publish` and never inserts a row. Completed stays a manual organizer action with no scheduled job | A missing id cannot create a duplicate, and an event stays Upcoming until the organizer completes it |
 
 ## API endpoints (agreed 2026-11-25)
 
@@ -58,9 +59,10 @@ schemas in `server/`; Nick turns this list into an OpenAPI document.
 | Method | Path | Purpose | Story |
 | :-- | :--- | :------ | :---- |
 | GET | `/events` | List events, including history (`?status=draft\|upcoming\|completed`) | US-02, US-11 |
-| POST | `/events` | Create an event | US-02 |
+| POST | `/events` | Create a draft event; only a name is required | US-02 |
 | GET | `/events/{eventId}` | View one event | US-02 |
-| PATCH | `/events/{eventId}` | Edit an event; also moves it from draft to upcoming (server checks date and location are set) | US-03 |
+| PATCH | `/events/{eventId}` | Edit an existing event; does not change status | US-03 |
+| POST | `/events/{eventId}/publish` | Publish an existing draft; writes the listing fields and sets status to upcoming; never inserts a row | US-03 |
 | POST | `/events/{eventId}/complete` | Complete an event and enter its revenue | US-14 |
 
 ### Registrations (attendees)
@@ -68,7 +70,7 @@ schemas in `server/`; Nick turns this list into an OpenAPI document.
 | Method | Path | Purpose | Story |
 | :-- | :--- | :------ | :---- |
 | GET | `/events/{eventId}/registrations` | List or search attendees (`?name=Ada` or `?registrationId=K7Q2MX`) | US-04 |
-| POST | `/events/{eventId}/registrations` | Add an attendee, with an optional `source` | US-04, US-12 |
+| POST | `/events/{eventId}/registrations` | Add an attendee, with an optional `source` and audience `segment`; the server stores the event's local date | US-04, US-12 |
 | GET | `/events/{eventId}/registrations/{registrationId}` | View one attendee | US-04 |
 | PATCH | `/events/{eventId}/registrations/{registrationId}` | Edit attendee details | US-04 |
 | POST | `/events/{eventId}/registrations/{registrationId}/check-in` | Check in an attendee (row 20). Check-in is a field on the registration, not a new table | US-05 |
@@ -78,7 +80,7 @@ schemas in `server/`; Nick turns this list into an OpenAPI document.
 
 | Method | Path | Purpose | Story |
 | :-- | :--- | :------ | :---- |
-| GET | `/events/{eventId}/figures` | Figures calculated in code, no AI: registrations, attendance, rate, vs target, revenue, turnout by source | US-06, US-07, US-13 |
+| GET | `/events/{eventId}/figures` | Figures calculated in code, no AI: event name and status, registrations, attendance, rate, vs target, revenue, turnout by source, turnout by audience segment, registrations for the 15 days ending on the event day, the count of registrations before that period, registrations by day of week, and a feedback summary | US-06, US-07, US-13 |
 | GET | `/events/{eventId}/analysis` | Read the saved AI analysis | US-06 |
 | POST | `/events/{eventId}/analysis` | Generate or regenerate the AI analysis (replaces the old one) | US-06, US-07 |
 | POST | `/events/comparisons` | Compare 2 or more completed events, with an AI summary (body: event IDs) | US-11 |
@@ -89,11 +91,14 @@ schemas in `server/`; Nick turns this list into an OpenAPI document.
 | :-- | :--- | :------ | :---- |
 | GET | `/events/{eventId}/promo-brief` | Read the promo brief | US-08 |
 | PUT | `/events/{eventId}/promo-brief` | Save the promo brief | US-08 |
-| POST | `/events/{eventId}/promotions` | Generate a promotion (email subject, body, social caption) | US-09 |
-| GET | `/events/{eventId}/promotions` | List promotions | US-09 |
+| POST | `/events/{eventId}/promotions` | Generate and store a promotion draft (email subject, body, social caption); body is `{}` | US-09 |
+| GET | `/events/{eventId}/promotions` | List the event's promotions, newest first | US-09 |
 | GET | `/events/{eventId}/promotions/{promotionId}` | View one promotion | US-09 |
 | PATCH | `/events/{eventId}/promotions/{promotionId}` | Edit a promotion by hand | US-10 |
-| POST | `/events/{eventId}/promotions/{promotionId}/revisions` | Ask the AI to revise it ("shorter", "friendlier"); the promotion is updated and returned | US-10 |
+| POST | `/events/{eventId}/promotions/{promotionId}/revisions` | Ask the AI to revise the stored draft ("shorter", "friendlier"); body is `{ revisionInstruction, revisionsRemaining }`; the draft is updated and returned | US-10 |
+| POST | `/events/{eventId}/promotions/{promotionId}/send` | Mark the draft as sent now; body is `{}`. No email is delivered | — |
+
+The list, generate, revise, and send routes return the same promotion shape, including `socialCaption` and `sentDate` (null for a draft). Revising or sending a promotion that is already sent returns 409.
 
 No delete endpoints in the MVP.
 

@@ -15,6 +15,8 @@ The stored tables and the computed shapes of the Event Planner, in [GLOSSARY.md]
   - `event_format`: `online` | `in_person` | `hybrid`
   - `event_category`: `educational` | `brand_promotion` | `tech` | `wellness_and_fitness` | `others`
   - `registration_source`: `email` | `social` | `referral` | `other`
+  - `audience`: `Working Professionals` | `Students & Academicians` | `Entrepreneurs & Business Leaders` | `Arts, Music & Entertainment Enthusiasts` | `Lifestyle & Hobby Enthusiasts` | `General Public & Communities`
+    - Added in `20261228000001_audience_enum_and_promo_date.sql`. Earlier free-text values were matched ignoring case and surrounding spaces; an unmatched `registrations.segment` became null and an unmatched `promo_briefs.audience` became `General Public & Communities`.
   - `ai_usage_type`: `analysis` | `comparison` | `promo` | `revision`
 - Monetary amounts (`ticket_price`, `revenue`) are `numeric(12,2)`. The MVP assumes a single currency, so there is no currency column.
 - Access: browsers use the Organizer's Supabase session and row-level security (RLS). The `server` uses the `service_role` key, which only it holds. There are no anonymous policies on any table (ADR 0002).
@@ -97,16 +99,17 @@ A Comparison is not stored (see [Derived shapes](#derived-shapes)).
 | --- | --- | --- | --- | --- |
 | `event_id` | uuid | yes | FK to `events`, cascade | Associates the registration with a specific event. |
 | `registration_id` | text | yes | 6-character app-generated code using an unambiguous alphabet | Human-friendly confirmation / lookup code for check-in and feedback. |
-| `date` | date | yes | Date the attendee registered for the event | Enables registration velocity and lead-time analysis (correlating sign-up spikes with promotion dates and `events.starts_at`). |
+| `date` | date | yes | Local calendar date, in the event's `timezone`, on which the attendee was registered | Enables registration velocity and lead-time analysis (correlating sign-up spikes with promotion dates and `events.starts_at`). |
 | `name` | text | yes | Registrant's full or display name (not unique) | Identifies the attendee for check-in lookup and organizer rosters. |
 | `email_id` | text | no | Registrant's email address | Supports attendee outreach, confirmation/feedback follow-ups, and optional deduplication within an event. |
 | `source` | registration_source | no | `email` \| `social` \| `referral` \| `other`; null reads as `"unknown"` | Acquisition attribution—shows which channel drives sign-ups and show-ups. |
-| `segment` | text | no | Free-text cohort tag for this event, for example `"student"` | Lets organizers see who is showing up vs. no-showing so they can refine targeting. |
+| `segment` | audience | no | Who this attendee is, using the same `audience` enum as `promo_briefs.audience`; null reads as unknown | Lets organizers compare who showed up with who the campaign targeted. |
 | `checked_in_at` | timestamptz | no | UTC timestamp when checked in; null means not checked in / no-show | Distinguishes registrations from actual attendees and supports attendance rate metrics. |
 
 **Invariants**
 - `unique (event_id, registration_id)` (constraint).
 - `name` is not unique; multiple registrants may share a name.
+- `date` is the current date in `events.timezone` when the Registration is added (server). Changing `events.timezone` later does not rewrite stored dates, and Registrations added before this rule keep their stored date. Figures read `date` as stored.
 - A second Check-in on a checked-in Registration is rejected or a no-op, never a second timestamp (server and trigger).
 - Only the Organizer can clear `checked_in_at` (reversal).
 - Writes are allowed only while the Event is `upcoming` (trigger). Drafts and Completed events reject inserts and updates.
@@ -125,7 +128,7 @@ A Comparison is not stored (see [Derived shapes](#derived-shapes)).
 | --- | --- | --- | --- | --- |
 | `event_id` | uuid | yes | FK to `events`, cascade, **unique** | Links the brief to its event (1:0..1 per event). |
 | `date` | date | yes | Planned launch or target send date for the email promotion | Measures promotion runway before `events.starts_at` and correlates outreach timing with registration spikes. |
-| `audience` | text | yes | Target audience persona or segment | Guides AI email copy and compares intended audience to actual `registrations.segment`. |
+| `audience` | audience | yes | Intended audience for the campaign (`audience` enum) | Guides AI email copy and compares intended audience to actual `registrations.segment`. |
 | `purpose` | text | yes | Goal or value proposition of the email promotion | Anchors messaging clarity and helps evaluate whether the value prop resonated. |
 | `tone` | text | yes | Desired voice or style (for example friendly, formal, urgent) | Qualitative variable to correlate with email-driven engagement and turnout. |
 | `call_to_action` | text | yes | Desired action the recipient should take | Clarifies the conversion hook used in email outreach. |
@@ -143,13 +146,17 @@ A Comparison is not stored (see [Derived shapes](#derived-shapes)).
 | --- | --- | --- | --- | --- |
 | `event_id` | uuid | yes | FK to `events`, cascade | Links the email promo to its event (1-to-many; not unique). |
 | `promo_brief_id` | uuid | no | Part of composite FK `(event_id, promo_brief_id)` to `promo_briefs(event_id, id)`; `on delete set null` for `promo_brief_id` only | Links the generated/sent email back to the organizer's `promo_briefs` expectations that shaped it and ensures the brief belongs to the same event. |
-| `date` | date | yes | Scheduled or send date of this email promo | Timeline correlation between email waves and registration spikes. |
+| `sent_date` | timestamptz | no | When (UTC) the organizer marked this email as sent; null while it is still a draft (not `promo_briefs.date`, which is the planned send day) | Splits registrations before vs after each sent campaign; drafts do not count as a wave. |
 | `email_subject` | text | yes | Generated or edited subject line | Key driver of email open rates and email-sourced registrations. |
 | `email_body` | text | yes | Generated or edited email body | Ready-to-send outreach artifact. |
+| `social_caption` | text | yes | Generated social media caption that goes with the email | Lets a saved promotion be reopened and revised in full. |
 | `revision_instruction` | text | no | Organizer instruction for an AI edit, for example `"make it shorter"` | Explains how the email was refined; used as input for regeneration. |
 
 **Invariants**
-- Editing or regenerating updates the row in place (no versioning in MVP).
+- Generate inserts a draft with `sent_date` null and stores `email_subject`, `email_body`, and `social_caption`.
+- A revision targets one draft by its `id` within the event. The AI revises the stored subject, body, and caption, and the result replaces them in place along with `revision_instruction`. A row with `sent_date` set is not rewritten, even if it is sent during the AI call; generate again for another wave.
+- Send stamps `sent_date` with the current time and does not deliver mail. Sending a row that already has `sent_date` is rejected.
+- Generate, revise, and send require an `upcoming` Event (server).
 - A failed AI call leaves the row unchanged (server).
 
 **Stretch Goals**
@@ -214,8 +221,24 @@ Never stored. These are the contract between `figures/` and the AI (ADR 0001) an
 ```ts
 type Source = "email" | "social" | "referral" | "other" | "unknown";
 
+type Audience =
+  | "Working Professionals"
+  | "Students & Academicians"
+  | "Entrepreneurs & Business Leaders"
+  | "Arts, Music & Entertainment Enthusiasts"
+  | "Lifestyle & Hobby Enthusiasts"
+  | "General Public & Communities";
+
 type SourceTurnout = {
   source: Source;            // "unknown" is an explicit row
+  registrations: number;
+  checkedIn: number;
+};
+
+type Segment = Audience | "unknown";
+
+type SegmentTurnout = {
+  segment: Segment;          // "unknown" is an explicit row
   registrations: number;
   checkedIn: number;
 };
@@ -226,6 +249,26 @@ type FeedbackSummary = {
   wouldAttendAgainRate: number | null;   // yes / answered; null if none answered
 };
 
+type DailyRegistrations = {
+  date: string;            // YYYY-MM-DD in the event timezone
+  daysBeforeEvent: number; // 14 down to 0; 0 on the event day
+  registrations: number;   // registrations whose `date` is this day
+};
+
+type DayOfWeek =
+  | "Monday"
+  | "Tuesday"
+  | "Wednesday"
+  | "Thursday"
+  | "Friday"
+  | "Saturday"
+  | "Sunday";
+
+type WeekdayRegistrations = {
+  dayOfWeek: DayOfWeek; // weekday of registrations.date
+  registrations: number; // 0 when nobody registered on this weekday
+};
+
 type EventFigures = {
   registrations: number;
   attendees: number;                 // checked-in Registrations
@@ -233,6 +276,10 @@ type EventFigures = {
   performanceVsTarget: number | null; // attendees / target_attendance; null if target is 0
   totalRevenue: number | null;       // mirrors events.revenue; null until actual revenue is entered
   turnoutBySource: SourceTurnout[];
+  turnoutBySegment: SegmentTurnout[];
+  registrationsByDay: DailyRegistrations[]; // 15 rows, oldest first: the 14 days before the event plus the event day; excludes registrations after the event day; empty if the event has no start
+  earlierRegistrations: number;      // registrations dated before the first day of registrationsByDay; 0 if the event has no start
+  registrationsByDayOfWeek: WeekdayRegistrations[]; // always seven rows, Monday to Sunday; counts every registration, including those after the event day
   feedbackSummary: FeedbackSummary;
 };
 
